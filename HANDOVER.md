@@ -188,6 +188,17 @@ Database); Farm One gets its own new project.
 - Still 1.x underneath: whatever farm is open, the screens read and show
   the live Wainono sheets (writes refused by the guard). Each module moves
   to farms/<farm>/... when it is rebuilt.
+- Wainono test copy (Juani, 18 Dec 2026: copy Wainono into Firebase to
+  test with real data; core first). `import.html` (superuser only) READS
+  the live sheets (GET) and writes farms/wainono/: paddocks/<paddockId>
+  {name, areaHa, sheetFarmId, geometryType, geometryJson (string: no arrays
+  in arrays in Firestore)}, farmwalks/<YYYY-MM-DD> {date, count, rows
+  [{paddock, cover, reason}] in walk order}, breaks/<id> (as in the sheet,
+  deleted ones with isDeleted), settings/herds {herds, herdCows,
+  deletedHerds}, settings/feed (all feed settings), imports/<time> {counts}.
+  Run again to refresh (overwrites; nothing is deleted). Emulator test 18
+  Dec: 132 paddocks, 17 walks / 974 covers, 2574 breaks, 7 herds, 7 s.
+  NEXT: the app reads farms/<farm>/... instead of the sheets.
 - The "Invite Users" menu item (superuser) is still the 1.x sheet list;
   replace it with Firebase invites (invites/<email>).
 - Emulator test of the app: `npx -y firebase-tools@14 emulators:start

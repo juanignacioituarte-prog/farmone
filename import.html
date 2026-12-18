@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script src="farmone-guard.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Farm One - copy Wainono data</title>
+<script src="firebase-config.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 30px auto; padding: 0 16px; color: #2c3e50; }
+  button { padding: 12px 18px; font-size: 15px; border-radius: 8px; border: 1px solid #27ae60; background: #27ae60; color: #fff; font-weight: bold; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #log { margin-top: 16px; font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; background: #f6f8f7; padding: 12px; border-radius: 8px; min-height: 60px; }
+  .warn { color: #c0392b; }
+</style>
+</head>
+<body>
+<h2>Copy Wainono data into Farm One</h2>
+<p>Superuser only. This page <b>reads</b> the live Wainono Google Sheets and writes a
+<b>test copy</b> into Firebase, farm <code>wainono</code>. The sheets and the live app
+are not changed. Run it again any time to refresh the copy.</p>
+<p>Copies the core: paddocks, farmwalks, breaks, herds and feed settings.</p>
+<button id="go" disabled>Copy now</button>
+<div id="log">Starting...</div>
+
+<script type="module">
+/* Farm One 2.0 - one-way copy of the live Wainono data into Firestore
+ * (Juani, 18 Dec 2026: "copy wainono data into firebase to start testing").
+ *
+ * Reads (GET only; the guard refuses any POST to the live scripts):
+ *   main Apps Script ?type=paddocks  -> farms/wainono/paddocks/<paddockId>
+ *   main Apps Script ?type=breaks    -> farms/wainono/breaks/<id>
+ *   main Apps Script (feed settings) -> farms/wainono/settings/feed
+ *                                       farms/wainono/settings/herds
+ *   farmwalk history CSV             -> farms/wainono/farmwalks/<YYYY-MM-DD>
+ * Writes a record of each copy to farms/wainono/imports/<time>.
+ * Firestore cannot hold arrays inside arrays, so paddock geometry is saved as
+ * a JSON string (geometryJson).
+ */
+const FARM = 'wainono';
+const SCRIPT = 'https://script.google.com/macros/s/AKfycbzRkkZ9pxJnFYiBpbLdgy_WXoG_itdfnjL199NvOLLxCGrPfh2drA1lcCVditsKxbe2/exec';
+const FARMWALK_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ1OhQkUXzp_TuFwnePsBSp2XlHE7Pw165eReEsOUyLwSldUuvviIdx-M8j0bbII2SYc7trwpjfM6aA/pub?gid=470390408&single=true&output=csv';
+const SUPERUSERS = ['juanignacioituarte@gmail.com'];
+
+const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
+const [{ initializeApp }, A, F] = await Promise.all([
+  import(SDK + 'firebase-app.js'), import(SDK + 'firebase-auth.js'), import(SDK + 'firebase-firestore.js'),
+]);
+const cfg = Object.assign({}, window.FARMONE_FIREBASE_CONFIG);
+if (/\.(web\.app|firebaseapp\.com)$/.test(location.hostname)) cfg.authDomain = location.hostname;
+const app = initializeApp(cfg);
+const auth = A.getAuth(app);
+const db = F.getFirestore(app);
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /[?&]emulator=1/.test(location.search)) {
+  A.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  F.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
+window.FarmOneImport = { auth, A };   // for tests
+
+const $log = document.getElementById('log'), $go = document.getElementById('go');
+const log = (t, cls) => { const s = document.createElement('div'); if (cls) s.className = cls; s.textContent = t; $log.appendChild(s); };
+
+// dd/mm/yyyy (as the sheet has it) or a sheet serial number -> YYYY-MM-DD
+function dayKey(s) {
+  s = String(s || '').trim();
+  if (!s) return null;
+  let d = null;
+  if (!isNaN(s) && s.length > 5) d = new Date((parseFloat(s) - 25569) * 86400000);
+  else if (s.includes('/')) { const p = s.split('/'); if (p.length === 3) d = new Date(+p[2], +p[1] - 1, +p[0]); }
+  if (!d || isNaN(d)) return null;
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+// Small CSV reader (the farmwalk CSV has no quoted commas, but be safe).
+function csvRows(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+async function getJson(url) {
+  const r = await fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + url.slice(0, 60));
+  return r.json();
+}
+// Writes in batches of 400 (Firestore allows 500 per batch).
+async function writeAll(items, label) {
+  for (let i = 0; i < items.length; i += 400) {
+    const b = F.writeBatch(db);
+    items.slice(i, i + 400).forEach(([path, data]) => b.set(F.doc(db, path), data));
+    await b.commit();
+    log(`  ${label}: ${Math.min(i + 400, items.length)} / ${items.length}`);
+  }
+}
+
+async function copyNow() {
+  $go.disabled = true;
+  const counts = {};
+  const t0 = Date.now();
+  try {
+    log('Reading the live sheets (read only)...');
+    const [pad, brk, feed, csv] = await Promise.all([
+      getJson(SCRIPT + '?type=paddocks'),
+      getJson(SCRIPT + '?type=breaks'),
+      getJson(SCRIPT),
+      fetch(FARMWALK_CSV + '&t=' + Date.now(), { cache: 'no-store' }).then((r) => r.text()),
+    ]);
+    if (pad.status !== 'success' || !Array.isArray(pad.paddocks)) throw new Error('paddocks not read');
+    if (brk.status !== 'success' || !Array.isArray(brk.breaks)) throw new Error('breaks not read');
+
+    // paddocks
+    const paddocks = pad.paddocks.filter((p) => p && p.paddockId && p.name).map((p) => [
+      `farms/${FARM}/paddocks/${p.paddockId}`,
+      { name: String(p.name), areaHa: Number(p.calcArea) || 0, sheetFarmId: String(p.farmId || ''),
+        geometryType: p.geometryType || 'MultiPolygon', geometryJson: JSON.stringify(p.geometry || []) },
+    ]);
+    counts.paddocks = paddocks.length;
+    log(`Paddocks: ${paddocks.length}`);
+    await writeAll(paddocks, 'paddocks');
+
+    // farmwalks: one document per walk day, rows in the order they were walked
+    const byDay = {};
+    let skipped = 0;
+    csvRows(csv).forEach((r, i) => {
+      if (!r || r.length < 3 || !(r[1] || '').trim()) return;
+      if (i === 0 && /date/i.test(r[0])) return;
+      const day = dayKey(r[0]);
+      if (!day) { skipped++; return; }
+      (byDay[day] = byDay[day] || []).push({ paddock: r[1].trim(), cover: Number(String(r[2]).replace(/,/g, '')) || 0, reason: (r[3] || '').trim() });
+    });
+    const walks = Object.keys(byDay).sort().map((day) => [`farms/${FARM}/farmwalks/${day}`, { date: day, rows: byDay[day], count: byDay[day].length }]);
+    counts.farmwalks = walks.length;
+    counts.farmwalkRows = walks.reduce((n, w) => n + w[1].count, 0);
+    log(`Farmwalks: ${walks.length} walks, ${counts.farmwalkRows} paddock covers` + (skipped ? ` (${skipped} rows without a date skipped)` : ''));
+    await writeAll(walks, 'farmwalks');
+
+    // breaks (deleted ones too: they carry isDeleted, as in the sheet)
+    const breaks = brk.breaks.filter((b) => b && b.id).map((b) => [`farms/${FARM}/breaks/${String(b.id).replace(/\//g, '_')}`, b]);
+    counts.breaks = breaks.length;
+    counts.breaksDeleted = brk.breaks.filter((b) => b && b.isDeleted).length;
+    log(`Breaks: ${breaks.length} (${counts.breaksDeleted} deleted)`);
+    await writeAll(breaks, 'breaks');
+
+    // herds and the rest of the feed settings
+    await writeAll([
+      [`farms/${FARM}/settings/herds`, { herds: feed.customHerds || [], herdCows: feed.herdCows || {}, deletedHerds: feed.deletedHerds || '' }],
+      [`farms/${FARM}/settings/feed`, feed],
+    ], 'settings');
+    counts.herds = (feed.customHerds || []).length;
+    log(`Herds: ${counts.herds}`);
+
+    const at = new Date().toISOString();
+    await F.setDoc(F.doc(db, `farms/${FARM}/imports/${at.replace(/[:.]/g, '-')}`), {
+      at, by: auth.currentUser.email, source: 'live Wainono sheets (read only)', counts,
+      seconds: Math.round((Date.now() - t0) / 1000),
+    });
+    log(`Done in ${Math.round((Date.now() - t0) / 1000)} s. The copy is in Firebase, farm "${FARM}".`);
+  } catch (e) {
+    console.error(e);
+    log('Stopped: ' + (e.code || '') + ' ' + e.message, 'warn');
+    log('Anything already written stays; running the copy again overwrites it.', 'warn');
+  }
+  $go.disabled = false;
+}
+
+A.onAuthStateChanged(auth, async (user) => {
+  $log.textContent = '';
+  if (!user) {
+    log('Not signed in. Open the app first and sign in, then come back to this page.', 'warn');
+    return;
+  }
+  const email = (user.email || '').toLowerCase();
+  if (!(user.emailVerified && SUPERUSERS.includes(email))) {
+    log(`Signed in as ${email}. Only the superuser can copy data.`, 'warn');
+    return;
+  }
+  try {
+    const farm = await F.getDoc(F.doc(db, 'farms', FARM));
+    if (!farm.exists()) { log(`There is no farm "${FARM}" yet. Create it in the app first.`, 'warn'); return; }
+    log(`Signed in as ${email}. Farm: ${farm.data().name} (${FARM}).`);
+  } catch (e) { log('Could not read the farm: ' + e.message, 'warn'); return; }
+  $go.disabled = false;
+  $go.onclick = copyNow;
+});
+</script>
+</body>
+</html>
