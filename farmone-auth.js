@@ -224,7 +224,13 @@ async function afterSignIn(user) {
  *   core -> from farms/<farm>/... in Firebase, in the shape the sheet gave:
  *     main script ?type=paddocks, ?type=breaks, feed settings (no type),
  *     the farmwalk CSV, and the Cloud paddock geojson (fallback).
- *   anything else from the live sheets / scripts / NDVI bucket:
+ *   sources -> other sheet reads (fert, silage, roster, H&S, vehicles, the
+ *     NDVI / calibration / exclusions CSVs, ...) that import.html copied as
+ *     is into farms/<farm>/sources/<key> (see sourceKey). The saved text is
+ *     given back exactly as the sheet gave it. Each one is read from Firebase
+ *     once per page visit, then kept in memory.
+ *   anything else from the live sheets / scripts / NDVI bucket, or a source
+ *   not copied yet, or one Firebase could not read:
  *     farm.liveSheets true (Wainono, set by import.html) -> the live sheet,
  *     read only; otherwise an empty answer, so the farm shows nothing that
  *     is not its own.
@@ -234,7 +240,39 @@ const LIVE = {
     farmwalkCsvGid: 'gid=470390408',
     farmwalkCsvDoc: '2PACX-1vQ1OhQkUXzp_TuFwnePsBSp2XlHE7Pw165eReEsOUyLwSldUuvviIdx-M8j0bbII2SYc7trwpjfM6aA',
     geojson: 'https://storage.googleapis.com/ndvi-exports/wainono.geojson',
+    hs: 'https://script.google.com/macros/s/AKfycbxMYjvvuAoNrqzQSECZ_Jit2hN7L1uRyAQCmg1qzusXeRmZiZ4DLoOCxJCsorPBNcRu/exec',
+    ro: 'https://script.google.com/macros/s/AKfycbx_qBldXyEMoIev8kxT8mCOZGSZBTlnymEsBA6pMLiJGboKVBYEryrMJDSzIdeIdlVUfA/exec',
+    vm: 'https://script.google.com/macros/s/AKfycbwLagHHxQCqTaKWmW9XaopIPBwWAVmL9Z_bk0v22eFEvIuz7ucY9oHNOEdVdDpaRkZ_cA/exec',
+    pub1: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRBBRftvApfrkHKVQh9FV1qsYVy3Y2whaHKfyAWJ5Ymbc1cTcw7IzB4epF8h_-rN1dxD-N7bdaJyp1V/pub',
+    pub2: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ1OhQkUXzp_TuFwnePsBSp2XlHE7Pw165eReEsOUyLwSldUuvviIdx-M8j0bbII2SYc7trwpjfM6aA/pub',
 };
+// The farms/<farm>/sources/<key> doc that holds a copy of this GET, or null.
+// paddocks, breaks, feed settings and the farmwalk CSV are not sources: they
+// are answered from their own structured data above.
+function sourceKey(url) {
+    const q = url.indexOf('?');
+    const baseUrl = q < 0 ? url : url.slice(0, q);
+    const params = new URLSearchParams(q < 0 ? '' : url.slice(q + 1));
+    const scripts = { main: LIVE.script, hs: LIVE.hs, ro: LIVE.ro, vm: LIVE.vm };
+    for (const [prefix, b] of Object.entries(scripts)) {
+        if (baseUrl !== b) continue;
+        const type = params.get('type');
+        if (!type) return null;
+        if (prefix === 'main' && ['paddocks', 'breaks', 'feed_settings'].includes(type)) return null;
+        if (prefix === 'ro' && type === 'get_roster' && params.get('sheetName')) {
+            return 'ro:get_roster:' + params.get('sheetName').replace(/\//g, '_');
+        }
+        return prefix + ':' + type;
+    }
+    const pubs = { PUB1: LIVE.pub1, PUB2: LIVE.pub2 };
+    for (const [name, b] of Object.entries(pubs)) {
+        if (baseUrl !== b) continue;
+        const gid = params.get('gid');
+        if (!gid || (name === 'PUB2' && gid === '470390408')) return null;
+        return 'csv:' + name + ':' + gid;
+    }
+    return null;
+}
 const jsonRes = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const textRes = (t) => new Response(t, { status: 200, headers: { 'Content-Type': 'text/csv' } });
 const csvCell = (v) => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
@@ -281,6 +319,24 @@ function installDataRouter(farmId, liveSheets) {
             return textRes(lines.join('\n') + '\n');
         },
     };
+    // key -> Promise of { kind, text } or null (no copy). Read once per visit.
+    const sourceCache = new Map();
+    const readSource = (key) => {
+        if (!sourceCache.has(key)) {
+            sourceCache.set(key, (async () => {
+                const docId = key.replace(/\//g, '_');
+                const meta = await F.getDoc(F.doc(db, `${base}/sources/${docId}`));
+                if (!meta.exists()) return null;
+                const chunks = (await F.getDocs(F.collection(db, `${base}/sources/${docId}/chunks`)))
+                    .docs.map((d) => d.data()).sort((a, b) => a.i - b.i);
+                return { kind: meta.data().kind, text: chunks.map((c) => c.data || '').join('') };
+            })().catch((e) => {
+                sourceCache.delete(key);   // try again on the next read
+                throw e;
+            }));
+        }
+        return sourceCache.get(key);
+    };
     const realFetch = window.fetch;
     window.fetch = function (input, init) {
         const url = typeof input === 'string' ? input : ((input && input.url) || String(input || ''));
@@ -300,14 +356,27 @@ function installDataRouter(farmId, liveSheets) {
                 return jsonRes({ status: 'error', message: 'Farm One: ' + which + ' not readable: ' + (e.code || e.message) });
             });
         }
-        const live = /^https:\/\/(script\.google\.com|docs\.google\.com\/spreadsheets|storage\.googleapis\.com\/ndvi-exports)/.test(url);
-        if (live && !liveSheets) {
-            // Not this farm's data: answer empty.
-            return Promise.resolve(/output=csv|\.csv(\?|$)/.test(url)
-                ? textRes('')
-                : jsonRes({ status: 'error', message: 'Farm One: not set up for this farm yet' }));
+        const fallback = () => {
+            const live = /^https:\/\/(script\.google\.com|docs\.google\.com\/spreadsheets|storage\.googleapis\.com\/ndvi-exports)/.test(url);
+            if (live && !liveSheets) {
+                // Not this farm's data: answer empty.
+                return Promise.resolve(/output=csv|\.csv(\?|$)/.test(url)
+                    ? textRes('')
+                    : jsonRes({ status: 'error', message: 'Farm One: not set up for this farm yet' }));
+            }
+            return realFetch(input, init);
+        };
+        const key = sourceKey(url);
+        if (key) {
+            return readSource(key).then((src) => {
+                if (!src) return fallback();
+                return new Response(src.text, { status: 200, headers: { 'Content-Type': src.kind === 'text' ? 'text/csv' : 'application/json' } });
+            }, (e) => {
+                console.error('Farm One: could not read source ' + key + ' from Firebase', e);
+                return fallback();
+            });
         }
-        return realFetch(input, init);
+        return fallback();
     };
 }
 

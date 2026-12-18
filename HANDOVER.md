@@ -233,6 +233,22 @@ Database); Farm One gets its own new project.
   Run again to refresh (overwrites; nothing is deleted). Emulator test 18
   Dec: 132 paddocks, 17 walks / 974 covers, 2574 breaks, 7 herds, 7 s.
   Juani ran it on the real Firebase on 18 Dec 2026.
+  Complete copy (Juani 18 Dec 2026: "copy the complete data set for
+  wainono"): import.html also copies every other live read AS IS into
+  farms/<farm>/sources/<key> {key, url, kind, size, chunks, copiedAt, sha}
+  + chunks/<i> {i, data <= 800000 chars}. Keys: main:<type> (units,
+  partial_walk, fert, silage, silage_log, maintenance, walk_order,
+  out_parts, out, herd_log), hs:hs_get_all, vm:vm_get_all, ro:get_roster
+  and ro:get_roster:<sheet> (each month sheet), csv:PUB1:<gid> (NDVI data
+  1426555702, calibration 2878588, legacy out 653318078), csv:PUB2:376904965
+  (exclusions). Not copied: auth_list / auth CSV (Firebase members replace
+  them), FEED_SETTINGS_CSV (not published), weather (outside service), side
+  pages (PKE, Pumps, Treatments, kline, shed, gate). The app answers those
+  reads from the copy (sourceKey / readSource in farmone-auth.js) before
+  any live read. Emulator test: 22 copied, 0 skipped, 28 s; Wainono made 0
+  live sheet reads; fert, vehicles, roster, H&S showed the copied data.
+  Raw copies are a bridge: each module gets its own structured data when
+  it is rebuilt for 2.0.
 - The "Invite Users" menu item (superuser) is still the 1.x sheet list;
   replace it with Firebase invites (invites/<email>).
 - Emulator test of the app: `npx -y firebase-tools@14 emulators:start

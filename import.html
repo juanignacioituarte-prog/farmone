@@ -19,7 +19,17 @@
 <p>Superuser only. This page <b>reads</b> the live Wainono Google Sheets and writes a
 <b>test copy</b> into the Firebase farm you pick below. The sheets and the live app
 are not changed. Run it again any time to refresh the copy.</p>
-<p>Copies the core: paddocks, farmwalks, breaks, herds and feed settings.</p>
+<p>It copies the core: paddocks, farmwalks, breaks, herds and feed settings.</p>
+<p>It also copies the data of every other module as a raw copy (the answer of
+each sheet, as it is). For example: fert, silage, maintenance, out, herd log,
+heat stress, vet, roster, satellite NDVI and calibration.</p>
+<p>It does <b>not</b> copy:</p>
+<ul>
+  <li>The old user list (auth list). Farm One members replace it.</li>
+  <li>The feed settings CSV. It is not published. The app reads the feed settings from the script.</li>
+  <li>Weather. It comes from an outside service.</li>
+  <li>The side pages: PKE, Pumps, Treatments, kline, shed, drafting gate. They join later.</li>
+</ul>
 <p>Copy into farm: <select id="farm" disabled style="padding:8px; font-size:15px;"></select></p>
 <button id="go" disabled>Copy now</button>
 <div id="log">Starting...</div>
@@ -34,6 +44,16 @@ are not changed. Run it again any time to refresh the copy.</p>
  *   main Apps Script (feed settings) -> farms/<farm>/settings/feed
  *                                       farms/<farm>/settings/herds
  *   farmwalk history CSV             -> farms/<farm>/farmwalks/<YYYY-MM-DD>
+ * Then every other live GET the 1.x app makes (fert, silage, out, herd log,
+ * heat stress, vet, roster per sheet, NDVI / calibration / legacy out /
+ * exclusions CSVs) is copied AS IS, the exact response text:
+ *   farms/<farm>/sources/<key>             { key, url, kind, size, chunks, copiedAt, sha }
+ *   farms/<farm>/sources/<key>/chunks/<i>  { i, data }  (at most 800000 chars each)
+ * The text = chunks joined in order. Old chunks past the new count are deleted.
+ * Answers that fail, are empty, are an HTML page, or (json) do not parse are
+ * skipped and listed in the log. Keys and URLs: see the sources contract
+ * (same as the router in farmone-auth.js). Not copied: auth list, feed
+ * settings CSV, weather, side pages.
  * Writes a record of each copy to farms/<farm>/imports/<time>.
  * Firestore cannot hold arrays inside arrays, so paddock geometry is saved as
  * a JSON string (geometryJson).
@@ -42,6 +62,25 @@ let FARM = '';   // the farm picked on the page
 const SCRIPT = 'https://script.google.com/macros/s/AKfycbzRkkZ9pxJnFYiBpbLdgy_WXoG_itdfnjL199NvOLLxCGrPfh2drA1lcCVditsKxbe2/exec';
 const FARMWALK_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ1OhQkUXzp_TuFwnePsBSp2XlHE7Pw165eReEsOUyLwSldUuvviIdx-M8j0bbII2SYc7trwpjfM6aA/pub?gid=470390408&single=true&output=csv';
 const SUPERUSERS = ['juanignacioituarte@gmail.com'];
+
+// Raw copies ("sources"). GET only.
+const HS = 'https://script.google.com/macros/s/AKfycbxMYjvvuAoNrqzQSECZ_Jit2hN7L1uRyAQCmg1qzusXeRmZiZ4DLoOCxJCsorPBNcRu/exec';
+const RO = 'https://script.google.com/macros/s/AKfycbx_qBldXyEMoIev8kxT8mCOZGSZBTlnymEsBA6pMLiJGboKVBYEryrMJDSzIdeIdlVUfA/exec';
+const VM = 'https://script.google.com/macros/s/AKfycbwLagHHxQCqTaKWmW9XaopIPBwWAVmL9Z_bk0v22eFEvIuz7ucY9oHNOEdVdDpaRkZ_cA/exec';
+const PUB1 = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRBBRftvApfrkHKVQh9FV1qsYVy3Y2whaHKfyAWJ5Ymbc1cTcw7IzB4epF8h_-rN1dxD-N7bdaJyp1V/pub';
+const PUB2 = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ1OhQkUXzp_TuFwnePsBSp2XlHE7Pw165eReEsOUyLwSldUuvviIdx-M8j0bbII2SYc7trwpjfM6aA/pub';
+const SOURCES = [
+  ...['units', 'partial_walk', 'fert', 'silage', 'silage_log', 'maintenance', 'walk_order', 'out_parts', 'out', 'herd_log']
+    .map((t) => ['main:' + t, SCRIPT + '?type=' + t, 'json']),
+  ['hs:hs_get_all', HS + '?type=hs_get_all', 'json'],
+  ['vm:vm_get_all', VM + '?type=vm_get_all', 'json'],
+  ['csv:PUB1:1426555702', PUB1 + '?gid=1426555702&single=true&output=csv', 'text'],   // satellite NDVI
+  ['csv:PUB1:2878588', PUB1 + '?gid=2878588&single=true&output=csv', 'text'],         // calibration
+  ['csv:PUB1:653318078', PUB1 + '?gid=653318078&single=true&output=csv', 'text'],     // legacy out
+  ['csv:PUB2:376904965', PUB2 + '?gid=376904965&single=true&output=csv', 'text'],     // exclusions
+];
+const CHUNK = 800000;   // chars per chunk doc (a Firestore doc holds at most 1 MiB)
+const PARALLEL = 4;
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 const [{ initializeApp }, A, F] = await Promise.all([
@@ -98,6 +137,77 @@ async function writeAll(items, label) {
     await b.commit();
     log(`  ${label}: ${Math.min(i + 400, items.length)} / ${items.length}`);
   }
+}
+
+// ---- Raw copies ("sources") ----
+async function sha16(text) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+}
+// GET one source. Returns the text, or throws the reason it is skipped.
+async function fetchSource(url, kind) {
+  const r = await fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const text = await r.text();
+  const head = text.trim().slice(0, 20).toLowerCase();
+  if (!head) throw new Error('empty answer');
+  if (head.startsWith('<!doctype') || head.startsWith('<html')) throw new Error('an HTML page, not data');
+  if (kind === 'json') { try { JSON.parse(text); } catch (e) { throw new Error('not valid JSON'); } }
+  return text;
+}
+// Writes farms/<farm>/sources/<id> + chunks/<i>; removes chunks a past copy left.
+async function saveSource(id, url, kind, text) {
+  const base = `farms/${FARM}/sources/${id}`;
+  const n = Math.max(1, Math.ceil(text.length / CHUNK));
+  const old = await F.getDocs(F.collection(db, base + '/chunks'));
+  const stale = old.docs.filter((d) => !(Number(d.id) < n));
+  for (let i = 0; i < stale.length; i += 400) {
+    const b = F.writeBatch(db);
+    stale.slice(i, i + 400).forEach((d) => b.delete(d.ref));
+    await b.commit();
+  }
+  for (let i = 0; i < n; i++) {
+    await F.setDoc(F.doc(db, `${base}/chunks/${i}`), { i, data: text.slice(i * CHUNK, (i + 1) * CHUNK) });
+  }
+  await F.setDoc(F.doc(db, base), {
+    key: id, url, kind, size: text.length, chunks: n, copiedAt: new Date().toISOString(), sha: await sha16(text),
+  });
+}
+async function copySources(counts) {
+  log('Copying every other module as a raw copy (read only)...');
+  const jobs = SOURCES.map(([key, url, kind]) => ({ key, url, kind }));
+  let ok = 0;
+  const skipped = [];
+  const skip = (key, why) => { skipped.push(key); log(`  ${key}: skipped (${why})`, 'warn'); };
+  // Roster: the default sheet first; its "sheets" list gives one copy per sheet.
+  const roUrl = RO + '?type=get_roster';
+  try {
+    const text = await fetchSource(roUrl, 'json');
+    jobs.unshift({ key: 'ro:get_roster', url: roUrl, kind: 'json', text });
+    const sheets = JSON.parse(text).sheets;
+    (Array.isArray(sheets) ? sheets : []).forEach((name) => jobs.push({
+      key: 'ro:get_roster:' + String(name).replace(/\//g, '_'),
+      url: roUrl + '&sheetName=' + encodeURIComponent(String(name)), kind: 'json',
+    }));
+  } catch (e) { skip('ro:get_roster', e.message + '; roster sheets not copied'); }
+
+  let next = 0;
+  async function worker() {
+    while (next < jobs.length) {
+      const j = jobs[next++];
+      try {
+        const text = j.text != null ? j.text : await fetchSource(j.url, j.kind);
+        await saveSource(j.key, j.url, j.kind, text);
+        ok++;
+        log(`  ${j.key}: ${text.length.toLocaleString()} chars`);
+      } catch (e) { skip(j.key, (e.code ? e.code + ' ' : '') + e.message); }
+    }
+  }
+  await Promise.all(Array.from({ length: PARALLEL }, worker));
+  counts.sources = ok;
+  counts.sourcesSkipped = skipped.length;
+  if (skipped.length) counts.sourcesSkippedKeys = skipped;
+  log(`Raw copies: ${ok} copied, ${skipped.length} skipped.`);
 }
 
 async function copyNow() {
@@ -158,6 +268,9 @@ async function copyNow() {
     ], 'settings');
     counts.herds = (feed.customHerds || []).length;
     log(`Herds: ${counts.herds}`);
+
+    // every other module: raw copies of the live answers
+    await copySources(counts);
 
     // This farm keeps reading the live sheets (read only) for the modules not
     // copied yet (fert, silage, satellite...): see installDataRouter in farmone-auth.js.
