@@ -209,6 +209,26 @@ Database); Farm One gets its own new project.
   Tested in the emulators 18 Dec with the same 12 paddocks as KML, GeoJSON
   and shapefile (areas match the sheet), herds, modules, and the app
   showing the new farm's paddocks and herds.
+- NDVI for every farm: CODE WRITTEN 18 Dec 2026, NOT DEPLOYED (plan:
+  NDVI-PLAN.md; Juani: run in Firebase, not GitHub Actions; automatic for
+  new farms; same Earth Engine maths as farm-biomass-sync). functions/main.py
+  (Python 3.12, australia-southeast1): ndvi_daily (18:00 UTC, every farm with
+  modules.satellite true, newest 3 dates, refreshes tile URLs) and
+  ndvi_new_farm (farms/{farm} written + satellite on + paddocks + no NDVI ->
+  one backfill of up to 12 dates in 90 days, claimed with ndviStatus.backfillAt).
+  Writes farms/<farm>/ndvi/<YYYY-MM-DD> {date, cloudPc, images, paddocks
+  {<id>: {name, ndvi, ndre}}, tiles {ndvi, ndre: {url, createdAt}}} and
+  farms/<farm>.ndviStatus. The app answers the satellite CSV (PUB1 gid
+  1426555702) from farms/<farm>/ndvi (ndviCsv in farmone-auth.js), newest 15
+  dates; with none it uses the copy / live sheet as before. Wainono has no
+  modules list (satellite not ticked), so the function skips it until
+  Satellite is ticked for it. Earth Engine: keyless, the function's service
+  account on project EE_PROJECT (default farmone-76b21). Before deploy: Blaze
+  plan, farmone-76b21 registered for Earth Engine, the runtime service
+  account given Earth Engine Resource Writer + Service Usage Consumer.
+  Deploy by hand: `npx -y firebase-tools@14 deploy --only functions`
+  (needs functions/venv: python -m venv venv; venv pip install -r
+  requirements.txt). The GitHub workflow deploys Hosting only.
 - Each farm reads its own data (18 Dec 2026, Juani: River Terrace showed
   Wainono data). installDataRouter in farmone-auth.js answers the 1.x GET
   fetches once a farm is open: main script ?type=paddocks, ?type=breaks and

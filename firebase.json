@@ -7,7 +7,8 @@
     "ignore": [
       "firebase.json",
       "firestore.rules",
-      "HANDOVER.md", "NDVI-PLAN.md",
+      "HANDOVER.md",
+      "NDVI-PLAN.md",
       "README.md",
       "*_apps_script.js",
       "watermetrics_bookmarklet.*",
@@ -15,7 +16,8 @@
       "tests/**",
       "**/.*",
       "**/node_modules/**",
-      ".github/**"
+      ".github/**",
+      "functions/**"
     ]
   },
   "emulators": {
@@ -28,5 +30,18 @@
     "auth": {
       "port": 9099
     }
-  }
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "runtime": "python312",
+      "ignore": [
+        "venv",
+        ".git",
+        "__pycache__",
+        "*.log"
+      ]
+    }
+  ]
 }

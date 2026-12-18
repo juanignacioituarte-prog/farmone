@@ -319,6 +319,23 @@ function installDataRouter(farmId, liveSheets) {
             return textRes(lines.join('\n') + '\n');
         },
     };
+    // The satellite CSV the 1.x screens expect (paddock_name, date dd/mm/yyyy,
+    // ndvi_mean, cloud_pc, map_id), newest 15 dates; null when the farm has none.
+    const ndviCsv = async () => {
+        const snap = await F.getDocs(F.query(F.collection(db, `${base}/ndvi`), F.orderBy('date', 'desc'), F.limit(15)));
+        if (snap.empty) return null;
+        const lines = ['paddock_name,date,ndvi_mean,cloud_pc,map_id'];
+        snap.docs.forEach((d) => {
+            const n = d.data();
+            const [y, m, dd] = String(n.date).split('-');
+            const date = `${dd}/${m}/${y}`;
+            const url = (n.tiles && n.tiles.ndvi && n.tiles.ndvi.url) || '';
+            Object.values(n.paddocks || {}).forEach((p) => {
+                lines.push([p.name, date, p.ndvi == null ? '' : p.ndvi, n.cloudPc == null ? '' : n.cloudPc, url].map(csvCell).join(','));
+            });
+        });
+        return lines.join('\n') + '\n';
+    };
     // key -> Promise of { kind, text } or null (no copy). Read once per visit.
     const sourceCache = new Map();
     const readSource = (key) => {
@@ -366,17 +383,30 @@ function installDataRouter(farmId, liveSheets) {
             }
             return realFetch(input, init);
         };
-        const key = sourceKey(url);
-        if (key) {
-            return readSource(key).then((src) => {
-                if (!src) return fallback();
-                return new Response(src.text, { status: 200, headers: { 'Content-Type': src.kind === 'text' ? 'text/csv' : 'application/json' } });
-            }, (e) => {
-                console.error('Farm One: could not read source ' + key + ' from Firebase', e);
-                return fallback();
+        const viaSource = () => {
+            const key = sourceKey(url);
+            if (key) {
+                return readSource(key).then((src) => {
+                    if (!src) return fallback();
+                    return new Response(src.text, { status: 200, headers: { 'Content-Type': src.kind === 'text' ? 'text/csv' : 'application/json' } });
+                }, (e) => {
+                    console.error('Farm One: could not read source ' + key + ' from Firebase', e);
+                    return fallback();
+                });
+            }
+            return fallback();
+        };
+        // NDVI (the satellite CSV): from farms/<farm>/ndvi, written by the
+        // NDVI Cloud Function (functions/main.py). A farm with no NDVI there
+        // yet (e.g. Wainono until the function runs for it) uses its copy or
+        // the live sheet as before.
+        if (url.startsWith(LIVE.pub1) && /[?&]gid=1426555702(&|$)/.test(url)) {
+            return ndviCsv().then((csv) => (csv == null ? viaSource() : textRes(csv)), (e) => {
+                console.error('Farm One: could not read NDVI from Firebase', e);
+                return viaSource();
             });
         }
-        return fallback();
+        return viaSource();
     };
 }
 
