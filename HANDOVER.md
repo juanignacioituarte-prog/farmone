@@ -34,6 +34,10 @@ map (KML / GeoJSON / shapefile -> paddocks, names, areas), basic farm info
 the map), then its own database space and its own users (invite by email,
 roles). The same wizard (later "Farm management") turns modules on or off
 per farm; a module that is off has no tab, menu item or map layer.
+Who turns modules on or off: ONLY Juani, as the app owner (Juani, 18 Dec
+2026). A farm's own admin cannot. So there is an owner role above every
+farm: it creates farms and sets each farm's modules; farm admins manage
+their own farm's users and data.
 Draft split (to agree with Juani):
 - Core, always on: map and paddocks, FARMWALK measured, BREAKS, Farm
   configuration, users.
