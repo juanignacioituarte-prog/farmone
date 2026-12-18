@@ -213,9 +213,114 @@ async function afterSignIn(user) {
     showPicker();
 }
 
-function enter(farm) {
+// ---------------- data: each farm reads its own Firebase data ----------------
+/* The 1.x screens still fetch the live Wainono sheets. Once a farm is open,
+ * those reads (GET) are answered here instead (18 Dec 2026):
+ *   core -> from farms/<farm>/... in Firebase, in the shape the sheet gave:
+ *     main script ?type=paddocks, ?type=breaks, feed settings (no type),
+ *     the farmwalk CSV, and the Cloud paddock geojson (fallback).
+ *   anything else from the live sheets / scripts / NDVI bucket:
+ *     farm.liveSheets true (Wainono, set by import.html) -> the live sheet,
+ *     read only; otherwise an empty answer, so the farm shows nothing that
+ *     is not its own.
+ * Saves (POST) are still refused by farmone-guard.js. */
+const LIVE = {
+    script: 'https://script.google.com/macros/s/AKfycbzRkkZ9pxJnFYiBpbLdgy_WXoG_itdfnjL199NvOLLxCGrPfh2drA1lcCVditsKxbe2/exec',
+    farmwalkCsvGid: 'gid=470390408',
+    farmwalkCsvDoc: '2PACX-1vQ1OhQkUXzp_TuFwnePsBSp2XlHE7Pw165eReEsOUyLwSldUuvviIdx-M8j0bbII2SYc7trwpjfM6aA',
+    geojson: 'https://storage.googleapis.com/ndvi-exports/wainono.geojson',
+};
+const jsonRes = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
+const textRes = (t) => new Response(t, { status: 200, headers: { 'Content-Type': 'text/csv' } });
+const csvCell = (v) => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+
+function installDataRouter(farmId, liveSheets) {
+    const base = `farms/${farmId}`;
+    const all = async (sub) => (await F.getDocs(F.collection(db, `${base}/${sub}`))).docs;
+    const answers = {
+        async paddocks() {
+            const paddocks = (await all('paddocks')).map((d) => {
+                const p = d.data();
+                let geometry = [];
+                try { geometry = JSON.parse(p.geometryJson || '[]'); } catch (e) {}
+                return { paddockId: d.id, name: p.name, farmId: p.sheetFarmId || farmId, calcArea: p.areaHa || 0, geometryType: p.geometryType || 'MultiPolygon', geometry };
+            });
+            return jsonRes({ status: 'success', paddocks });
+        },
+        async geojson() {
+            const features = (await all('paddocks')).map((d) => {
+                const p = d.data();
+                let coordinates = [];
+                try { coordinates = JSON.parse(p.geometryJson || '[]'); } catch (e) {}
+                return { type: 'Feature', properties: { name: p.name, calcArea: p.areaHa || 0, paddockId: d.id }, geometry: { type: p.geometryType || 'MultiPolygon', coordinates } };
+            });
+            return jsonRes({ type: 'FeatureCollection', features });
+        },
+        async breaks() {
+            const breaks = (await all('breaks')).map((d) => d.data())
+                .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+            return jsonRes({ status: 'success', breaks });
+        },
+        async feed() {
+            const d = await F.getDoc(F.doc(db, `${base}/settings/feed`));
+            return jsonRes(d.exists() ? d.data() : {});
+        },
+        async farmwalkCsv() {
+            const walks = (await all('farmwalks')).map((d) => d.data()).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+            const lines = ['Date,paddock,cover,reason'];
+            walks.forEach((w) => {
+                const [y, m, dd] = String(w.date).split('-').map(Number);
+                const date = `${dd}/${m}/${y}`;
+                (w.rows || []).forEach((r) => lines.push([date, r.paddock, r.cover, r.reason].map(csvCell).join(',')));
+            });
+            return textRes(lines.join('\n') + '\n');
+        },
+    };
+    const realFetch = window.fetch;
+    window.fetch = function (input, init) {
+        const url = typeof input === 'string' ? input : ((input && input.url) || String(input || ''));
+        const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+        if (method !== 'GET') return realFetch(input, init);
+        let which = null;
+        if (url.startsWith(LIVE.script)) {
+            const type = (url.match(/[?&]type=([^&]+)/) || [])[1];
+            if (type === 'paddocks') which = 'paddocks';
+            else if (type === 'breaks') which = 'breaks';
+            else if (!type || type === 'feed_settings') which = 'feed';
+        } else if (url.includes(LIVE.farmwalkCsvDoc) && url.includes(LIVE.farmwalkCsvGid)) which = 'farmwalkCsv';
+        else if (url.startsWith(LIVE.geojson)) which = 'geojson';
+        if (which) {
+            return answers[which]().catch((e) => {
+                console.error('Farm One: could not read ' + which + ' from Firebase', e);
+                return jsonRes({ status: 'error', message: 'Farm One: ' + which + ' not readable: ' + (e.code || e.message) });
+            });
+        }
+        const live = /^https:\/\/(script\.google\.com|docs\.google\.com\/spreadsheets|storage\.googleapis\.com\/ndvi-exports)/.test(url);
+        if (live && !liveSheets) {
+            // Not this farm's data: answer empty.
+            return Promise.resolve(/output=csv|\.csv(\?|$)/.test(url)
+                ? textRes('')
+                : jsonRes({ status: 'error', message: 'Farm One: not set up for this farm yet' }));
+        }
+        return realFetch(input, init);
+    };
+}
+
+// The phone storage is per farm (farmone-guard.js), fixed when the page loads.
+// Opening another farm saves it as the current one and reloads, once.
+async function enter(farm) {
+    const flag = 'farmone_reload_' + farm.id;   // stops a reload loop if storage fails
+    if (window.FARMONE_STORAGE_FARM !== farm.id) {
+        try { localStorage.setItem(LAST_FARM_KEY, farm.id); } catch (e) {}
+        if (!sessionStorage.getItem(flag)) { sessionStorage.setItem(flag, '1'); location.reload(); return; }
+    } else sessionStorage.removeItem(flag);
     FarmOne.farm = farm;
     try { localStorage.setItem(LAST_FARM_KEY, farm.id); } catch (e) {}
+    let farmDoc = {};
+    try { const d = await F.getDoc(F.doc(db, 'farms', farm.id)); farmDoc = d.exists() ? d.data() : {}; } catch (e) {}
+    farm.liveSheets = farmDoc.liveSheets === true;
+    farm.modules = farmDoc.modules || {};
+    installDataRouter(farm.id, farm.liveSheets);
     const u = FarmOne.user;
     const info = { email: (u.email || '').toLowerCase(), name: u.displayName || u.email, farm, isSuper: FarmOne.isSuper };
     window.dispatchEvent(new CustomEvent('farmone:ready', { detail: info }));

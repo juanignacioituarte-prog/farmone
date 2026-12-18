@@ -17,16 +17,27 @@
     'use strict';
 
     // ---- 2. own phone storage ----
-    var PREFIX = 'farmone:';
+    // Per farm too (18 Dec 2026): the 1.x code caches farm data on the phone
+    // (farmwalk CSV, breaks...), so each farm gets its own keys:
+    // "farmone:<farm>:<key>". The farm is the one opened last
+    // ("farmone:current_farm", shared by all farms); farmone-auth.js reloads
+    // the page when another farm is opened, so this stays right.
+    var BASE = 'farmone:';
+    var SHARED = { current_farm: 1 };
+    var PREFIX = BASE;
     // Patched on Storage.prototype: assigning localStorage.getItem = ... would
     // only save an item called "getItem". sessionStorage is left alone (it is
     // per tab already).
     try {
         var P = Storage.prototype, ls = window.localStorage;
         var get = P.getItem, set = P.setItem, del = P.removeItem;
-        P.getItem = function (k) { return get.call(this, this === ls ? PREFIX + k : k); };
-        P.setItem = function (k, v) { return set.call(this, this === ls ? PREFIX + k : k, v); };
-        P.removeItem = function (k) { return del.call(this, this === ls ? PREFIX + k : k); };
+        var farm = get.call(ls, BASE + 'current_farm');
+        if (farm) PREFIX = BASE + farm + ':';
+        window.FARMONE_STORAGE_FARM = farm || '';
+        var key = function (k) { return (SHARED[k] ? BASE : PREFIX) + k; };
+        P.getItem = function (k) { return get.call(this, this === ls ? key(k) : k); };
+        P.setItem = function (k, v) { return set.call(this, this === ls ? key(k) : k, v); };
+        P.removeItem = function (k) { return del.call(this, this === ls ? key(k) : k); };
     } catch (e) { console.warn('Farm One guard: storage prefix not set', e); }
 
     // ---- 1. no saves to the live scripts ----

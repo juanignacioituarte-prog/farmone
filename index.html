@@ -11557,7 +11557,18 @@ Cancel = pick another date.`);
                         });
                     }
                 }).addTo(map);
-                if (fitBounds) map.fitBounds(geoLayer.getBounds());
+                if (fitBounds && geoLayer.getBounds().isValid()) map.fitBounds(geoLayer.getBounds());
+                // Farm One 2.0: a farm with no paddocks yet (new farm) gets a note.
+                const noPd = document.getElementById('fo-no-paddocks');
+                if (!(data.features || []).length) {
+                    if (!noPd) {
+                        const n = document.createElement('div');
+                        n.id = 'fo-no-paddocks';
+                        n.textContent = 'This farm has no paddocks yet.';
+                        n.style.cssText = 'position:fixed; top:40%; left:50%; transform:translateX(-50%); z-index:900; background:rgba(0,0,0,0.75); color:#fff; padding:12px 18px; border-radius:10px; font:15px sans-serif; pointer-events:none;';
+                        document.body.appendChild(n);
+                    }
+                } else if (noPd) noPd.remove();
             } catch (e) {
                 console.error("Error building the paddock layer:", e);
             }

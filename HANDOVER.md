@@ -185,9 +185,19 @@ Database); Farm One gets its own new project.
   Real sign-in tested by Juani 18 Dec 2026 on web.app: it worked, and he
   created the first farm "Wainono" as superuser.
   SUPERUSERS in farmone-auth.js must match isSuper() in firestore.rules.
-- Still 1.x underneath: whatever farm is open, the screens read and show
-  the live Wainono sheets (writes refused by the guard). Each module moves
-  to farms/<farm>/... when it is rebuilt.
+- Each farm reads its own data (18 Dec 2026, Juani: River Terrace showed
+  Wainono data). installDataRouter in farmone-auth.js answers the 1.x GET
+  fetches once a farm is open: main script ?type=paddocks, ?type=breaks and
+  the feed settings GET, the farmwalk CSV (gid=470390408) and the Cloud
+  geojson come from farms/<farm>/... in the shape the sheet gave. Any other
+  live sheet / script / NDVI read: if farms/<farm>.liveSheets is true
+  (Wainono; import.html sets it) it goes to the live sheet, read only;
+  otherwise it gets an empty answer. Saves are still refused by the guard,
+  so nothing is saved yet. A farm with no paddocks shows "This farm has no
+  paddocks yet." Phone storage is per farm: "farmone:<farm>:<key>" (the
+  guard reads farmone:current_farm when the page loads; opening another
+  farm reloads once). Old keys without a farm are left unused.
+  Each module moves fully to farms/<farm>/... when it is rebuilt.
 - Wainono test copy (Juani, 18 Dec 2026: copy Wainono into Firebase to
   test with real data; core first). `import.html` (superuser only, farm picked on the page) READS
   the live sheets (GET) and writes farms/wainono/: paddocks/<paddockId>
@@ -198,7 +208,7 @@ Database); Farm One gets its own new project.
   deletedHerds}, settings/feed (all feed settings), imports/<time> {counts}.
   Run again to refresh (overwrites; nothing is deleted). Emulator test 18
   Dec: 132 paddocks, 17 walks / 974 covers, 2574 breaks, 7 herds, 7 s.
-  NEXT: the app reads farms/<farm>/... instead of the sheets.
+  Juani ran it on the real Firebase on 18 Dec 2026.
 - The "Invite Users" menu item (superuser) is still the 1.x sheet list;
   replace it with Firebase invites (invites/<email>).
 - Emulator test of the app: `npx -y firebase-tools@14 emulators:start
