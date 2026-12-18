@@ -46,6 +46,13 @@ Who sees which farm (Juani, 18 Dec 2026):
 - Role per farm (Juani, 18 Dec 2026): a person's role is set on each farm
   on its own (e.g. admin on farm A, normal user on farm B). Each farm keeps
   its own member list with roles.
+- Farm roles (Juani, 18 Dec 2026), each one can do everything the one
+  below it can:
+  * Admin: manages the farm's users and farm configuration, AND does all
+    Worker jobs.
+  * Worker: farm work - farmwalks, breaks, saving data.
+  * Viewer: looks only, changes nothing (e.g. owner, consultant).
+  Superuser (Juani) is above all of these, on every farm.
 - Today (1.x) there are no real roles: isAdmin() in index.html is two
   hard-coded emails (Juani, Adrian); everyone else signed in is a user.
 Draft split (to agree with Juani):
