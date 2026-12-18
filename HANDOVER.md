@@ -27,6 +27,27 @@ them.
    they share localStorage keys (`wn_farmwalk_draft`, `farm_breaks`, caches).
    Give 2.0 its own key prefix.
 
+**Farm creator and modules (Juani, 18 Dec 2026)**
+Farm One is a simpler app for many farms. A wizard creates a farm: drop the
+map (KML / GeoJSON / shapefile -> paddocks, names, areas), basic farm info
+(name, herds and cows, residual, rotation, irrigated or dry; location from
+the map), then its own database space and its own users (invite by email,
+roles). The same wizard (later "Farm management") turns modules on or off
+per farm; a module that is off has no tab, menu item or map layer.
+Draft split (to agree with Juani):
+- Core, always on: map and paddocks, FARMWALK measured, BREAKS, Farm
+  configuration, users.
+- Modules: Estimated covers (growth model), Satellite / NDVI, Partial walks,
+  Feed / Plan, Grazing order, Fert, Silage, Print map, Weekly area report,
+  Weather, Health & Safety, Roster, Vehicle maintenance, Farm maintenance,
+  PKE silo, Pumps, Audio aid for breaks.
+- Some need another one: Fert needs BREAKS; Estimated needs FARMWALK; Grazing
+  order needs Estimated; Satellite needs the NDVI sync for that farm's map;
+  PKE silo and Pumps need that farm's own sensors / portal.
+Database: Juani asked whether Sheets is still right. Advice given: Firebase
+(Firestore + Google sign-in): per-farm access rules, offline saving, live
+updates, free tier; Sheets kept as an export. Not decided yet.
+
 **Protecting the code (Juani, 18 Dec 2026: keep in the plan, do not build yet)**
 No web page can be made copy-proof: what the browser runs, it downloads.
 Agreed order, strongest first:
