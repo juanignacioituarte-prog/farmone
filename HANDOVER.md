@@ -223,8 +223,11 @@ Database); Farm One gets its own new project.
   maths as fetch_ndvi.py, days mosaicked, plus NDRE (B8A, B5). Writes
   farms/<farm>/ndvi/<YYYY-MM-DD> {date, cloudPc, images, paddocks {<id>:
   {name, ndvi, ndre}}, tiles {ndvi, ndre: {url, createdAt}}} and
-  farms/<farm>.ndviStatus. NEEDS: that key's service account given "Cloud
-  Datastore User" in farmone-76b21 (the run log prints its email).
+  farms/<farm>.ndviStatus. Its service account
+  gee-automated-sync@ndvi-project-484422.iam.gserviceaccount.com has "Cloud
+  Datastore User" in farmone-76b21 (given 18 Dec). WORKS: first run 18 Dec
+  05:50 UTC, River Terrace 11 dates (19 Sep - 13 Dec), 51/51 paddocks,
+  NDVI ~0.75 / NDRE ~0.45; the app shows LATEST IMAGERY 13 Dec + NDRE button.
   App: the satellite CSV (PUB1 gid 1426555702) is answered from
   farms/<farm>/ndvi (ndviCsv in farmone-auth.js, newest 15 dates); none ->
   the copy / live sheet as before. NDRE button (#btn-ndre, index.html
