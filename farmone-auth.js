@@ -359,10 +359,120 @@ function installDataRouter(farmId, liveSheets) {
         }
         return sourceCache.get(key);
     };
+    // ---------------- saving (18 Dec 2026) ----------------
+    /* The 1.x screens save by POSTing to the main Apps Script. For a farm that
+     * does not use the live sheets, these saves go to farms/<farm>/ instead,
+     * answered in the shape the script gave:
+     *   farmwalk_load {date d/m/yyyy, entries [{paddock, cover, reason, remove}],
+     *     mode 'merge' or full replace} -> farmwalks/<YYYY-MM-DD> {date, rows, count}
+     *     (same rules as loadFarmwalk in the Apps Script: merge only touches the
+     *     paddocks sent, changes them in place, remove:true drops one; full
+     *     replace is the history editor; no rows left deletes the walk)
+     *   breaks {breaks: the whole list} -> breaks/<id>, writing only what
+     *     changed and deleting ids that are gone (the script rewrote the tab)
+     *   feed_settings {...} -> settings/feed (merged) and settings/herds
+     * Anything else is refused, as before (the guard's message).
+     * Wainono (liveSheets) stays read-only: its saves are refused by the guard.
+     * The Firestore rules decide who may write (worker and up). */
+    const keyOf = (v) => String(v == null ? '' : v).trim().toLowerCase().replace(/\s+/g, ' ');
+    const okRes = (o) => jsonRes(Object.assign({ status: 'success' }, o || {}));
+    const errRes = (m) => jsonRes({ status: 'error', message: m });
+    const isoDay = (nz) => {
+        const p = String(nz || '').trim().split('/').map(Number);
+        if (p.length !== 3 || p.some((x) => !x)) return null;
+        return `${p[2]}-${String(p[1]).padStart(2, '0')}-${String(p[0]).padStart(2, '0')}`;
+    };
+    const saveFarmwalk = async (body) => {
+        const day = isoDay(body.date);
+        if (!day) return errRes('Missing date');
+        if (!Array.isArray(body.entries)) return errRes('Payload entries must be array');
+        const ref = F.doc(db, `${base}/farmwalks/${day}`);
+        return F.runTransaction(db, async (tx) => {
+            const cur = await tx.get(ref);
+            let rows = cur.exists() ? (cur.data().rows || []).slice() : [];
+            const before = rows.length;
+            let removed = 0, updated = 0, added = 0;
+            if (body.mode === 'merge') {
+                body.entries.forEach((e) => {
+                    if (!e || !e.paddock) return;
+                    const k = keyOf(e.paddock);
+                    const i = rows.findIndex((r) => keyOf(r.paddock) === k);
+                    if (e.remove) { if (i >= 0) { rows.splice(i, 1); removed++; } return; }
+                    const row = { paddock: String(e.paddock), cover: Number(e.cover) || 0, reason: e.reason ? String(e.reason) : '' };
+                    // a paddock already in this walk keeps its name and place
+                    if (i >= 0) { row.paddock = rows[i].paddock; rows[i] = row; updated++; } else { rows.push(row); added++; }
+                });
+            } else {
+                removed = before;
+                rows = body.entries.filter((e) => e && e.paddock && !e.remove)
+                    .map((e) => ({ paddock: String(e.paddock), cover: Number(e.cover) || 0, reason: e.reason ? String(e.reason) : '' }));
+                added = rows.length;
+            }
+            if (rows.length) {
+                tx.set(ref, { date: day, rows, count: rows.length, updatedAt: F.serverTimestamp(), updatedBy: (FarmOne.user && FarmOne.user.email) || '' });
+            } else if (cur.exists()) {
+                tx.delete(ref);
+            }
+            return okRes({ replaced: removed, removed, updated, added });
+        });
+    };
+    const saveBreaks = async (body) => {
+        if (!Array.isArray(body.breaks)) return errRes('Payload breaks must be array');
+        const col = F.collection(db, `${base}/breaks`);
+        const have = new Map((await F.getDocs(col)).docs.map((d) => [d.id, JSON.stringify(d.data())]));
+        const ops = [];
+        const keep = new Set();
+        body.breaks.forEach((b) => {
+            if (!b || b.id == null) return;
+            const id = String(b.id).replace(/\//g, '_');
+            keep.add(id);
+            const data = JSON.parse(JSON.stringify(b));   // drops undefined values Firestore refuses
+            if (have.get(id) !== JSON.stringify(data)) ops.push(['set', id, data]);
+        });
+        have.forEach((_, id) => { if (!keep.has(id)) ops.push(['del', id]); });
+        for (let i = 0; i < ops.length; i += 400) {
+            const batch = F.writeBatch(db);
+            ops.slice(i, i + 400).forEach(([op, id, data]) => (op === 'set' ? batch.set(F.doc(col, id), data) : batch.delete(F.doc(col, id))));
+            await batch.commit();
+        }
+        return okRes({ count: keep.size, written: ops.length });
+    };
+    const saveFeed = async (body) => {
+        const s = Object.assign({}, body);
+        delete s.type; delete s.herdEdit; delete s.deleteHerds;
+        const data = JSON.parse(JSON.stringify(s));
+        await F.setDoc(F.doc(db, `${base}/settings/feed`), data, { merge: true });
+        if (Array.isArray(data.customHerds) || data.herdCows) {
+            const h = {};
+            if (Array.isArray(data.customHerds)) h.herds = data.customHerds;
+            if (data.herdCows) h.herdCows = data.herdCows;
+            await F.setDoc(F.doc(db, `${base}/settings/herds`), h, { merge: true });
+        }
+        return okRes();
+    };
+    const save = (raw) => {
+        let body;
+        try { body = JSON.parse(typeof raw === 'string' ? raw : ''); } catch (e) { body = null; }
+        const type = body && body.type;
+        const run = { farmwalk_load: saveFarmwalk, breaks: saveBreaks, feed_settings: saveFeed }[type];
+        if (!run) return Promise.resolve(errRes('Farm One 2.0: saving "' + (type || '?') + '" is not built yet'));
+        return run(body).catch((e) => {
+            console.error('Farm One: could not save ' + type, e);
+            const m = e && e.code === 'permission-denied' ? 'your role on this farm cannot save' : ((e && (e.code || e.message)) || 'error');
+            return errRes('Not saved: ' + m);
+        });
+    };
+    const tag = document.getElementById('fo-test-tag');
+    if (tag) {
+        tag.textContent = liveSheets ? 'FARM ONE 2.0 - WAINONO COPY, NOT SAVED' : 'FARM ONE 2.0 TEST - farmwalks and breaks SAVE';
+        if (!liveSheets) tag.style.background = '#2980b9';
+    }
+
     const realFetch = window.fetch;
     window.fetch = function (input, init) {
         const url = typeof input === 'string' ? input : ((input && input.url) || String(input || ''));
         const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+        if (method === 'POST' && !liveSheets && url.startsWith(LIVE.script)) return save(init && init.body);
         if (method !== 'GET') return realFetch(input, init);
         let which = null;
         if (url.startsWith(LIVE.script)) {

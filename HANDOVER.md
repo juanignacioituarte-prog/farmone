@@ -26,6 +26,24 @@ them.
    Reads (GET) still show live data; checked that the scripts' doGet only
    reads. An orange tag "FARM ONE 2.0 TEST - NOT SAVED" shows on the page.
    Remove this part only when no page talks to the live scripts any more.
+   SAVING TO FIREBASE (18 Dec 2026, farmone-auth.js `save`): on a farm
+   WITHOUT liveSheets, the main script's POSTs are answered from Firestore
+   before the guard sees them:
+   * farmwalk_load -> farms/<f>/farmwalks/<YYYY-MM-DD> {date, rows[{paddock,
+     cover, reason}], count, updatedAt, updatedBy}, in a transaction. Same
+     rules as the Apps Script loadFarmwalk: merge touches only the paddocks
+     sent (a paddock already there keeps its name and place), remove:true
+     drops one, full replace = history editor, no rows left = walk deleted.
+   * breaks (the whole list) -> farms/<f>/breaks/<id>; only changed ones are
+     written, ids no longer in the list are deleted.
+   * feed_settings -> settings/feed (merge) + herds into settings/herds.
+   * any other type -> "saving X is not built yet" (fert, out, units,
+     paddock edits, herd log, walk order... still to do).
+   The tag turns blue: "farmwalks and breaks SAVE". Wainono (liveSheets)
+   keeps the orange "WAINONO COPY, NOT SAVED" and the guard refuses.
+   Emulator test: worker saves all three; viewer gets "your role on this
+   farm cannot save" (rules); Wainono refused; the app reads the walk CSV
+   and breaks back.
 2. Own phone storage: every localStorage key gets the prefix `farmone:`
    (patched on Storage.prototype). So 2.0 starts empty on a phone (sign in
    again) and never touches /wainono/'s drafts, breaks or sign-in.

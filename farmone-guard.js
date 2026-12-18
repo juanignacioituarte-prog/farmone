@@ -59,6 +59,7 @@
     function tag() {
         if (window.top !== window.self) return;   // only once, not inside frames
         var t = document.createElement('div');
+        t.id = 'fo-test-tag';   // farmone-auth.js changes the text once the farm is known
         t.textContent = 'FARM ONE 2.0 TEST - NOT SAVED';
         t.style.cssText = 'position:fixed; bottom:0; left:0; z-index:99999; background:#e67e22; color:#fff; font:bold 10px/1 sans-serif; padding:4px 8px; border-top-right-radius:6px; pointer-events:none;';
         document.body.appendChild(t);
