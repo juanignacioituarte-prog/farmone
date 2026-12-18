@@ -163,10 +163,32 @@ Database); Farm One gets its own new project.
   refused its repo access; the keyless way replaced it.)
 - The old GitHub Pages copy (github.io/farmone/) is still published too.
   Turn Pages off once nobody uses that address.
-- Sign-in at farmone-76b21.web.app: the 1.x Google button uses the live
-  app's own OAuth client, which does not list this address, so it will
-  probably not sign in there. Fine: 2.0 sign-in becomes Firebase Auth
-  (web.app and firebaseapp.com are allowed by default).
+- Sign-in: BUILT 18 Dec 2026, `farmone-auth.js` (ES module, Firebase JS SDK
+  10.14.1 from gstatic, the same version as gate.html). It replaced the 1.x
+  Google button, the sheet of allowed emails (AUTH_CSV_URL) and the Google
+  ID-token sharing (farm_google_token) in index.html. Flow: Google sign-in
+  (pop-up; redirect in a home-screen app) -> accept invites/<email> ->
+  list my farms (superuser: all; others: collectionGroup members where
+  uid == mine) -> open the only / last farm (`farmone:current_farm`), or
+  the farm picker; superuser gets "+ New farm" (name only; the wizard
+  comes later) -> window.farmOneEnter() sets auth_email / auth_name (the
+  1.x code still reads them) and runs init() + loadBreaks().
+  window.FarmOne = { user, farm {id,name,role}, farms, isSuper, db, auth,
+  F (Firestore functions), switchFarm(), signOut(), createFarm() }.
+  Menu: first item "🏠 <farm> (switch farm)", and "Sign out".
+  On *.web.app / *.firebaseapp.com, authDomain = the page's own address.
+  SUPERUSERS in farmone-auth.js must match isSuper() in firestore.rules.
+- Still 1.x underneath: whatever farm is open, the screens read and show
+  the live Wainono sheets (writes refused by the guard). Each module moves
+  to farms/<farm>/... when it is rebuilt.
+- The "Invite Users" menu item (superuser) is still the 1.x sheet list;
+  replace it with Firebase invites (invites/<email>).
+- Emulator test of the app: `npx -y firebase-tools@14 emulators:start
+  --only auth,firestore`, serve the folder, open
+  http://localhost:<port>/index.html?emulator=1 and sign in from the
+  console with A.signInWithCredential(FarmOne.auth,
+  A.GoogleAuthProvider.credential(JSON.stringify({sub, email,
+  email_verified: true, name}))).
 - Switched on 18 Dec 2026: Authentication > Google; Firestore (Standard,
   `(default)`, australia-southeast1 Sydney, cannot be moved).
 - Rules: `firestore.rules`, DEPLOYED 18 Dec 2026 (`firebase deploy --only
