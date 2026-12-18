@@ -1,0 +1,91 @@
+rules_version = '2';
+
+// Farm One 2.0 - who may read and change what (agreed with Juani 18 Dec 2026).
+// Firebase checks these on its servers; the app cannot get around them.
+//
+//   superuser  Juani: every farm, creates farms, turns modules on/off
+//   admin      a farm's users and configuration + all worker jobs
+//   worker     farm work: farmwalks, breaks, saving data
+//   viewer     reads only
+//
+// A role is per farm: farms/<farm>/members/<uid> { uid, email, role }.
+// Invites: invites/<email> { farm, role }. On first sign-in the invited person
+// creates their own member document (only with the invited role) and the
+// invite is deleted.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function myEmail() {
+      return signedIn() && request.auth.token.email_verified == true
+        ? request.auth.token.email.lower() : '';
+    }
+    function isSuper() {
+      return myEmail() in ['juanignacioituarte@gmail.com'];
+    }
+    function memberPath(farm) {
+      return /databases/$(database)/documents/farms/$(farm)/members/$(request.auth.uid);
+    }
+    function role(farm) {
+      return signedIn() && exists(memberPath(farm)) ? get(memberPath(farm)).data.role : '';
+    }
+    function isViewer(farm) { return isSuper() || role(farm) in ['viewer', 'worker', 'admin']; }
+    function isWorker(farm) { return isSuper() || role(farm) in ['worker', 'admin']; }
+    function isAdmin(farm)  { return isSuper() || role(farm) == 'admin'; }
+    function validRole(r) { return r in ['viewer', 'worker', 'admin']; }
+
+    // ---- a farm: info and modules ----
+    match /farms/{farm} {
+      allow read: if isViewer(farm);
+      allow create, delete: if isSuper();
+      // A farm admin may change the farm's info, but never its modules.
+      allow update: if isSuper()
+        || (isAdmin(farm)
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['modules']));
+
+      // ---- members (people and their role on this farm) ----
+      match /members/{uid} {
+        allow read: if isViewer(farm) || (signedIn() && request.auth.uid == uid);
+        allow delete: if isAdmin(farm);
+        allow update: if isAdmin(farm)
+          && request.resource.data.uid == uid
+          && validRole(request.resource.data.role);
+        allow create: if (isAdmin(farm)
+            && request.resource.data.uid == uid
+            && validRole(request.resource.data.role))
+          // accepting an invite: only yourself, only the invited role
+          || (signedIn() && request.auth.uid == uid
+            && request.resource.data.uid == uid
+            && request.resource.data.email == myEmail()
+            && exists(/databases/$(database)/documents/invites/$(myEmail()))
+            && get(/databases/$(database)/documents/invites/$(myEmail())).data.farm == farm
+            && get(/databases/$(database)/documents/invites/$(myEmail())).data.role == request.resource.data.role);
+      }
+
+      // ---- all farm data: paddocks, farmwalks, breaks, module folders ----
+      match /{folder}/{rest=**} {
+        allow read: if folder != 'members' && isViewer(farm);
+        allow write: if folder != 'members' && isWorker(farm);
+      }
+    }
+
+    // ---- invites, one per email ----
+    match /invites/{email} {
+      allow read: if myEmail() == email
+        || (resource != null && isAdmin(resource.data.farm));
+      allow create: if email == email.lower()
+        && isAdmin(request.resource.data.farm)
+        && validRole(request.resource.data.role);
+      allow update: if isAdmin(resource.data.farm) && isAdmin(request.resource.data.farm)
+        && validRole(request.resource.data.role);
+      allow delete: if myEmail() == email || isAdmin(resource.data.farm);
+    }
+
+    // ---- farm picker: "which farms am I in?" ----
+    // The app asks collectionGroup('members') where uid == my uid.
+    // (A query rule must follow from the query, so it checks the uid field.)
+    match /{path=**}/members/{uid} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+  }
+}
