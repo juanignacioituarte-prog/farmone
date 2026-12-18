@@ -1,3 +1,45 @@
+# FarmOne 2.0
+
+This repo (`juanignacioituarte-prog/farmone`, `C:\dev\farmone`, page
+https://juanignacioituarte-prog.github.io/farmone/) is the 2.0 version of the
+farm app. It started on 18 Dec 2026 as a full copy of the live app (wainono,
+v1.1.111). The live app stays in wainono / `C:\dev\onefarm`; the notes below
+this section are the live app's handover, still true here until 2.0 changes
+them.
+
+- Remote `origin` = farmone. Remote `wainono` = the live app, fetch only (its
+  push address is disabled). A live fix wanted here: `git fetch wainono`, then
+  merge or cherry-pick.
+- Second computer, once: `git clone https://github.com/juanignacioituarte-prog/farmone.git /c/dev/farmone`
+
+## 2.0 plan (not built yet)
+
+**Before anyone uses 2.0 for real**
+1. Own data: it still uses the SAME Apps Script and Google Sheet as the live
+   app, so a save here changes real farm data. Give 2.0 its own script and
+   sheet (or a write guard) first.
+2. Own phone storage: /farmone/ and /wainono/ share one browser origin, so
+   they share localStorage keys (`wn_farmwalk_draft`, `farm_breaks`, caches).
+   Give 2.0 its own key prefix.
+
+**Protecting the code (Juani, 18 Dec 2026: keep in the plan, do not build yet)**
+No web page can be made copy-proof: what the browser runs, it downloads.
+Agreed order, strongest first:
+1. Code only for signed-in people: host behind a login gate (e.g.
+   Cloudflare Access) so nothing is sent before sign-in.
+2. Valuable logic on the server (Apps Script or another backend): growth
+   model, fert rules, break sizes. Only results go to the phone.
+3. Private repo. Note: on a free GitHub account a private repo loses GitHub
+   Pages, so this needs GitHub Pro (about US$4 a month) or another host
+   (new web address, Google sign-in set up again).
+4. Copyright line and an "all rights reserved" licence in the repo.
+Skipped: scrambling the code (obfuscation), it slows copiers little and
+makes our own bug fixing harder.
+Also: private hides the code, not the website; what was public stays out
+there, so change any secret that was ever in the history.
+
+---
+
 # Wainono farm app - handover notes
 
 Everything needed to carry on working on this app from another computer.
