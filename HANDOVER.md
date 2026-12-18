@@ -93,6 +93,27 @@ is rebuilt for 2.0; old sheets become read-only and then an export.
 The bound scripts (H&S, Roster, Vehicles) are not in `clasp list`, so
 their sheets still have to be found from the script editor.
 
+**Firebase data model (AGREED with Juani 18 Dec 2026)**
+Firestore, Google sign-in.
+- `farms/<farm>`: farm info (name, location, herds and cows, residual,
+  rotation, irrigated or dry) and `modules` ({fert: true, silage: false,
+  ...}); only the superuser may change `modules`.
+- `farms/<farm>/members/<uid>`: email, name, role (admin / worker /
+  viewer).
+- `farms/<farm>/paddocks/<id>`: name, area, shape.
+- `farms/<farm>/farmwalks/<id>`: date, walked by, cover per paddock.
+- `farms/<farm>/breaks/<id>`.
+- Later one sub-folder per module: `fert`, `silage`, `roster`, ...
+- `invites/<email>`: farm and role; on first Google sign-in the person
+  becomes a member of that farm and the invite is removed.
+- Superuser: a short list of superuser accounts (Juani) read by the rules.
+Rules (enforced by Firebase, not by the app): read a farm only as a member
+(or superuser); viewer reads only; worker also writes farm data; admin
+also manages members and farm configuration; superuser everything,
+including `modules`.
+gate.html uses a different Firebase project (drafting-gate, Realtime
+Database); Farm One gets its own new project.
+
 **Protecting the code (Juani, 18 Dec 2026: keep in the plan, do not build yet)**
 No web page can be made copy-proof: what the browser runs, it downloads.
 Agreed order, strongest first:
