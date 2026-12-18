@@ -1,0 +1,232 @@
+/* Farm One 2.0 - sign-in, invites and the farm picker (18 Dec 2026).
+ *
+ * Firebase Auth (Google) replaces the 1.x sign-in (Google button + a sheet of
+ * allowed emails). Who sees which farm is decided by the Firestore rules
+ * (firestore.rules), not here; this file only shows what the rules allow.
+ *
+ * After sign-in:
+ *   1. An invite for my email (invites/<email>) is accepted: I become a member
+ *      of that farm with the invited role, and the invite is deleted.
+ *   2. My farms are listed: the superuser sees every farm, others the farms
+ *      where they are a member (collectionGroup 'members', uid == mine).
+ *   3. No farm: a message (superuser: "create the first farm").
+ *      One farm, or the last farm used: it opens straight away.
+ *      More: the farm picker.
+ *   4. window.farmOneEnter({ email, name, farm }) in index.html opens the app.
+ *
+ * window.FarmOne gives the rest of the app: user, farm {id, name, role},
+ * isSuper, db, auth, switchFarm(), signOut().
+ *
+ * Testing on localhost: add ?emulator=1 to use the Auth and Firestore
+ * emulators (firebase emulators:start --only auth,firestore).
+ */
+const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
+const [{ initializeApp }, A, F] = await Promise.all([
+    import(SDK + 'firebase-app.js'),
+    import(SDK + 'firebase-auth.js'),
+    import(SDK + 'firebase-firestore.js'),
+]);
+
+// Must match isSuper() in firestore.rules.
+const SUPERUSERS = ['juanignacioituarte@gmail.com'];
+const LAST_FARM_KEY = 'current_farm';   // stored as farmone:current_farm (guard prefix)
+
+const cfg = Object.assign({}, window.FARMONE_FIREBASE_CONFIG);
+// On our own Firebase address, sign in through the same address: the
+// redirect sign-in then works in a home-screen app and in Safari.
+if (/\.(web\.app|firebaseapp\.com)$/.test(location.hostname)) cfg.authDomain = location.hostname;
+const app = initializeApp(cfg);
+const auth = A.getAuth(app);
+const useEmulator = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /[?&]emulator=1/.test(location.search);
+const db = useEmulator
+    ? F.getFirestore(app)
+    : F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
+if (useEmulator) {
+    A.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    F.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
+
+const FarmOne = window.FarmOne = {
+    auth, db, F, user: null, farm: null, farms: [], isSuper: false,
+    signIn, signOut, switchFarm, createFarm,
+};
+
+// ---------------- screen ----------------
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function show(html) {
+    const box = $('fo-login-box');
+    if (box) box.innerHTML = html;
+    const ls = $('login-screen');
+    if (ls) ls.style.display = 'flex';
+}
+const BTN = 'display:block; width:260px; margin:8px auto; padding:12px 14px; border-radius:8px; border:1px solid #ccc; background:#fff; font-size:15px; cursor:pointer;';
+const BTN_GREEN = BTN + 'background:#27ae60; color:#fff; border-color:#27ae60; font-weight:bold;';
+const SMALL = 'font-size:13px; color:#7f8c8d; margin:6px 0;';
+
+function showSignIn(msg) {
+    show(`<button id="fo-signin" style="${BTN}">
+            <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="" style="width:18px; vertical-align:middle; margin-right:8px;">
+            Sign in with Google</button>
+          ${msg ? `<p style="${SMALL} color:#c0392b;">${esc(msg)}</p>` : ''}`);
+    $('fo-signin').onclick = () => signIn();
+}
+function showBusy(text) { show(`<p style="${SMALL}">${esc(text)}</p>`); }
+
+function showNoFarm() {
+    const email = FarmOne.user.email;
+    show(`<p style="font-weight:bold; margin:0 0 6px;">No farm yet</p>
+          <p style="${SMALL}">Signed in as <b>${esc(email)}</b>.</p>
+          <p style="${SMALL}">Ask your farm's admin to invite this email, then open the app again.</p>
+          <button id="fo-retry" style="${BTN}">Check again</button>
+          <button id="fo-out" style="${BTN}">Sign out</button>`);
+    $('fo-retry').onclick = () => afterSignIn(FarmOne.user);
+    $('fo-out').onclick = () => signOut();
+}
+
+function showPicker() {
+    const rows = FarmOne.farms.map((f, i) => `<button data-i="${i}" class="fo-farm" style="${BTN}">
+            <b>${esc(f.name)}</b><br><span style="font-size:12px; color:#7f8c8d;">${esc(f.role)}</span></button>`).join('');
+    show(`<p style="font-weight:bold; margin:0 0 6px;">Choose a farm</p>
+          ${rows || `<p style="${SMALL}">There are no farms yet.</p>`}
+          ${FarmOne.isSuper ? `<button id="fo-new" style="${BTN_GREEN}">+ New farm</button>` : ''}
+          <p style="${SMALL}">${esc(FarmOne.user.email)}</p>
+          <button id="fo-out" style="${BTN}">Sign out</button>`);
+    document.querySelectorAll('.fo-farm').forEach((b) => { b.onclick = () => enter(FarmOne.farms[+b.dataset.i]); });
+    if ($('fo-new')) $('fo-new').onclick = () => showNewFarm();
+    $('fo-out').onclick = () => signOut();
+}
+
+// Superuser only (the rules refuse anyone else). The full farm wizard (map,
+// herds, modules) comes later; this makes the farm with its name.
+function showNewFarm() {
+    show(`<p style="font-weight:bold; margin:0 0 6px;">New farm</p>
+          <input id="fo-farm-name" placeholder="Farm name" style="width:240px; padding:10px; font-size:15px; border:1px solid #ccc; border-radius:8px;">
+          <button id="fo-create" style="${BTN_GREEN}">Create farm</button>
+          <button id="fo-back" style="${BTN}">Back</button>
+          <p id="fo-msg" style="${SMALL}"></p>`);
+    $('fo-back').onclick = () => showPicker();
+    $('fo-create').onclick = async () => {
+        const name = $('fo-farm-name').value.trim();
+        if (!name) { $('fo-msg').textContent = 'Type the farm name.'; return; }
+        $('fo-create').disabled = true;
+        try { enter(await createFarm(name)); }
+        catch (e) { $('fo-msg').textContent = 'Not created: ' + e.message; $('fo-create').disabled = false; }
+    };
+}
+
+// ---------------- sign-in ----------------
+function standalone() {
+    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+async function signIn() {
+    const provider = new A.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    try {
+        // A home-screen app cannot use pop-ups well: go to Google and back.
+        if (standalone()) return await A.signInWithRedirect(auth, provider);
+        await A.signInWithPopup(auth, provider);
+    } catch (e) {
+        if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') {
+            return A.signInWithRedirect(auth, provider);
+        }
+        if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') {
+            showSignIn('Sign-in did not work: ' + (e.code || e.message));
+        }
+    }
+}
+async function signOut() {
+    try { localStorage.removeItem(LAST_FARM_KEY); localStorage.removeItem('auth_email'); localStorage.removeItem('auth_name'); } catch (e) {}
+    await A.signOut(auth);
+    location.reload();
+}
+function switchFarm() {
+    try { localStorage.removeItem(LAST_FARM_KEY); } catch (e) {}
+    location.reload();
+}
+
+// ---------------- farms ----------------
+function slug(name) {
+    return name.toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/[\s_]+/g, '-').replace(/-+/g, '-').slice(0, 40) || 'farm';
+}
+async function createFarm(name) {
+    let id = slug(name);
+    for (let n = 2; (await F.getDoc(F.doc(db, 'farms', id))).exists(); n++) id = slug(name) + '-' + n;
+    await F.setDoc(F.doc(db, 'farms', id), {
+        name, modules: {}, createdBy: FarmOne.user.email, createdAt: F.serverTimestamp(),
+    });
+    const farm = { id, name, role: 'superuser' };
+    FarmOne.farms.push(farm);
+    return farm;
+}
+
+async function acceptInvite(user, email) {
+    const invRef = F.doc(db, 'invites', email);
+    let inv;
+    try { inv = await F.getDoc(invRef); } catch (e) { return; }
+    if (!inv.exists()) return;
+    const { farm, role } = inv.data();
+    const b = F.writeBatch(db);
+    b.set(F.doc(db, 'farms', farm, 'members', user.uid), {
+        uid: user.uid, email, name: user.displayName || email, role, joinedAt: F.serverTimestamp(),
+    });
+    b.delete(invRef);
+    await b.commit();
+}
+
+async function listFarms(user) {
+    if (FarmOne.isSuper) {
+        const snap = await F.getDocs(F.collection(db, 'farms'));
+        return snap.docs.map((d) => ({ id: d.id, name: d.data().name || d.id, role: 'superuser' }));
+    }
+    const snap = await F.getDocs(F.query(F.collectionGroup(db, 'members'), F.where('uid', '==', user.uid)));
+    const farms = await Promise.all(snap.docs.map(async (m) => {
+        const id = m.ref.parent.parent.id;
+        let name = id;
+        try { const f = await F.getDoc(F.doc(db, 'farms', id)); if (f.exists()) name = f.data().name || id; } catch (e) {}
+        return { id, name, role: m.data().role };
+    }));
+    return farms;
+}
+
+async function afterSignIn(user) {
+    FarmOne.user = user;
+    const email = (user.email || '').toLowerCase();
+    FarmOne.isSuper = user.emailVerified && SUPERUSERS.includes(email);
+    showBusy('Loading your farms...');
+    try {
+        if (!FarmOne.isSuper) await acceptInvite(user, email);
+        FarmOne.farms = (await listFarms(user)).sort((a, b) => a.name.localeCompare(b.name));
+    } catch (e) {
+        console.error('Farm One: farms not loaded', e);
+        show(`<p style="${SMALL} color:#c0392b;">Could not load your farms (${esc(e.code || e.message)}).</p>
+              <button id="fo-retry" style="${BTN}">Try again</button><button id="fo-out" style="${BTN}">Sign out</button>`);
+        $('fo-retry').onclick = () => afterSignIn(user);
+        $('fo-out').onclick = () => signOut();
+        return;
+    }
+    const last = localStorage.getItem(LAST_FARM_KEY);
+    const lastFarm = FarmOne.farms.find((f) => f.id === last);
+    if (lastFarm) return enter(lastFarm);
+    if (FarmOne.farms.length === 1 && !FarmOne.isSuper) return enter(FarmOne.farms[0]);
+    if (FarmOne.farms.length === 0 && !FarmOne.isSuper) return showNoFarm();
+    showPicker();
+}
+
+function enter(farm) {
+    FarmOne.farm = farm;
+    try { localStorage.setItem(LAST_FARM_KEY, farm.id); } catch (e) {}
+    const u = FarmOne.user;
+    const info = { email: (u.email || '').toLowerCase(), name: u.displayName || u.email, farm, isSuper: FarmOne.isSuper };
+    window.dispatchEvent(new CustomEvent('farmone:ready', { detail: info }));
+    if (typeof window.farmOneEnter === 'function') window.farmOneEnter(info);
+}
+
+// ---------------- start ----------------
+showBusy('Starting...');
+A.getRedirectResult(auth).catch((e) => showSignIn('Sign-in did not work: ' + (e.code || e.message)));
+A.onAuthStateChanged(auth, (user) => {
+    if (!user) return showSignIn();
+    if (FarmOne.user && FarmOne.user.uid === user.uid && FarmOne.farm) return;   // token refresh
+    afterSignIn(user);
+});

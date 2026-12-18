@@ -1323,7 +1323,9 @@
             }
         }
     </style>
-    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <!-- Farm One 2.0: Firebase sign-in, invites and farm picker -->
+    <script src="firebase-config.js"></script>
+    <script type="module" src="farmone-auth.js"></script>
 </head>
 <body>
     <div id="distance-debug-overlay">
@@ -1462,19 +1464,7 @@
     <div id="login-screen">
         <img src="icon-512.png" alt="Logo" style="width: 120px; border-radius: 20px; margin-bottom: 20px;">
         <h2>Farm One</h2>
-        <div id="g_id_onload" data-client_id="299650316460-graossgtkdodcvj3lohn2t324053se5c.apps.googleusercontent.com"
-            data-callback="handleCredentialResponse" data-auto_prompt="false">
-        </div>
-        <div class="g_id_signin" data-type="standard" data-size="large" data-theme="outline" data-text="sign_in_with"
-            data-shape="rectangular" data-logo_alignment="left">
-        </div>
-        <div id="unauth-msg" class="unauthorized hidden" style="background:#fff3f3; padding:15px; border-radius:10px; border:1px solid #ffcccc; margin-top:20px;">
-            <p style="font-weight:bold; margin-top:0;">Not Authorized</p>
-            <div id="debug-email" style="font-size:13px; color:#666; margin-bottom:10px; background:#f0f0f0; padding:5px; border-radius:4px; font-family:monospace;">Checking...</div>
-            <p style="font-size:12px; margin-bottom: 10px;">If this is your first time, the Admin needs to approve your email.</p>
-            <a href="#" id="request-access-btn" class="btn-request-access" target="_blank" style="margin-top:0;">Request Access</a>
-            <div style="margin-top:10px; font-size:10px; color:#999;">App Version: 1.0.67</div>
-        </div>
+        <div id="fo-login-box"><p style="font-size:13px; color:#7f8c8d;">Starting...</p></div>
     </div>
 
     <div id="map">
@@ -1746,6 +1736,7 @@
                 <button class="btn-dots" onclick="toggleSettingsMenu()">⋮</button>
                 <span style="font-size: 9px; color: #bdc3c7; font-weight: normal; margin-left: -2px; cursor: pointer; user-select: none;" onclick="toggleSettingsMenu()">v1.1.111</span>
                 <div id="settings-menu" class="dropdown-menu">
+                    <div class="dropdown-item" onclick="toggleSettingsMenu(); FarmOne.switchFarm();" style="font-weight: bold;">🏠 <span id="menu-farm-name">Farm</span> <span style="font-weight:normal; color:#7f8c8d;">(switch farm)</span></div>
                     <div class="dropdown-item" id="menu-item-admin" style="display:none;" onclick="switchDashboardMode('admin'); toggleSettingsMenu();">Invite Users</div>
                     <div class="dropdown-item" onclick="switchDashboardMode('health_safety'); toggleSettingsMenu();" style="font-weight: bold; color: #e74c3c;">Health & Safety</div>
                     <div class="dropdown-item" onclick="switchDashboardMode('roster'); toggleSettingsMenu();" style="font-weight: bold; color: #3498db;">📅 Roster</div>
@@ -1761,6 +1752,7 @@
                     <div class="dropdown-item" onclick="switchDashboardMode('audio_settings'); toggleSettingsMenu();">Audio & Map Settings</div>
                     <div class="dropdown-item" onclick="switchDashboardMode('weekly_report'); toggleSettingsMenu();">Weekly Area Report</div>
                     <div class="dropdown-item" onclick="location.reload()">Refresh App</div>
+                    <div class="dropdown-item" onclick="toggleSettingsMenu(); FarmOne.signOut();">Sign out</div>
                     <div style="font-size: 8px; color: #bdc3c7; padding: 5px 10px; border-top: 1px solid #eee; text-align: center;">v1.1.111</div>
                 </div>
                 <div class="mode-toggle-container" style="flex:1; margin-bottom:0;">
@@ -16705,151 +16697,27 @@ Cancel = pick another date.`);
         }
 
         /* ===================== AUTHENTICATION ===================== */
-        const ADMIN_EMAIL = "juanignacioituarte@gmail.com"; // Set admin email here
-        // Note: Decoding the JWT locally to check email. 
-        function parseJwt(token) {
-            var base64Url = token.split('.')[1];
-            var base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-            var jsonPayload = decodeURIComponent(window.atob(base64).split('').map(function (c) {
-                return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
-            }).join(''));
-            return JSON.parse(jsonPayload);
-        }
-
-        window.handleCredentialResponse = function (response) {
-            let userEmail;
-            
-            // If response is passed from Google Sign-In
-            if (response && response.credential) {
-                sharedTokenSave(response.credential);   // PKE Silo and Pumps use it too
-                const responsePayload = parseJwt(response.credential);
-                userEmail = responsePayload.email.toLowerCase();
-            } else {
-                // If checking from localStorage auto-login
-                userEmail = response;
+        /* Farm One 2.0 (18 Dec 2026): sign-in is Firebase (farmone-auth.js).
+         * It signs in, accepts an invite, lets the person pick a farm, then
+         * calls farmOneEnter(). Who may see what is in firestore.rules. The
+         * 1.x code still reads auth_email / auth_name, so they are kept. */
+        const ADMIN_EMAIL = "juanignacioituarte@gmail.com";
+        let farmOneStarted = false;
+        window.farmOneEnter = function (info) {
+            localStorage.setItem('auth_email', info.email);
+            localStorage.setItem('auth_name', info.name || info.email);
+            document.getElementById('login-screen').style.display = 'none';
+            const farmName = document.getElementById('menu-farm-name');
+            if (farmName) farmName.textContent = info.farm.name;
+            if (info.isSuper) {
+                const adminMenu = document.getElementById('menu-item-admin');
+                if (adminMenu) adminMenu.style.display = 'block';
             }
-
-            if (!userEmail) return;
-
-            document.getElementById('debug-email').innerText = "Checking authorization...";
-
-            // Fetch authorized list from config spreadsheet CSV
-            Papa.parse(AUTH_CSV_URL + "&t=" + Date.now(), {
-                download: true,
-                header: false,
-                complete: function(results) {
-                    const authorizedMap = {};
-                    results.data.forEach(row => {
-                        const email = (row[0] || "").trim().toLowerCase();
-                        const name = (row[1] || "Unknown User").trim();
-                        if (email) authorizedMap[email] = name;
-                    });
-
-                    if (userEmail === ADMIN_EMAIL.toLowerCase() || authorizedMap.hasOwnProperty(userEmail)) {
-                        // Authorized! Keep email and name in local storage for next time
-                        const userName = authorizedMap[userEmail] || "Admin"; // Fallback to Admin if admin email
-                        localStorage.setItem('auth_email', userEmail);
-                        localStorage.setItem('auth_name', userName);
-                        
-                        document.getElementById('login-screen').style.display = 'none';
-                        
-                        // If Admin, show the "Invite Users" menu item
-                        if (userEmail === ADMIN_EMAIL.toLowerCase()) {
-                            const adminMenu = document.getElementById('menu-item-admin');
-                            if (adminMenu) adminMenu.style.display = 'block';
-                        }
-                        
-                        init();
-                        loadBreaks();
-                    } else {
-                        // If they failed authorization, make sure they are signed out locally
-                        localStorage.removeItem('auth_email');
-                        showUnauthorized(userEmail);
-                    }
-                },
-                error: function(err) {
-                    console.error("Auth fetch failed:", err);
-                    if (userEmail === ADMIN_EMAIL.toLowerCase()) {
-                         // Always fallback to allow admin even if CSV fails
-                        localStorage.setItem('auth_email', userEmail);
-                        localStorage.setItem('auth_name', "Admin");
-                        document.getElementById('login-screen').style.display = 'none';
-                        const adminMenu = document.getElementById('menu-item-admin');
-                        if (adminMenu) adminMenu.style.display = 'block';
-                        init();
-                        loadBreaks();
-                    } else {
-                        localStorage.removeItem('auth_email');
-                        localStorage.removeItem('auth_name');
-                        showUnauthorized(userEmail);
-                    }
-                }
-            });
+            if (farmOneStarted) return;
+            farmOneStarted = true;
+            init();
+            loadBreaks();
         };
-
-        // Auto-Login Check on Boot
-        window.addEventListener('DOMContentLoaded', () => {
-            const savedEmail = localStorage.getItem('auth_email');
-            if (savedEmail) {
-                // Skips Google prompt, attempts authentication silently
-                handleCredentialResponse(savedEmail);
-                setTimeout(farmTokenRefresh, 3000);
-            }
-        });
-        document.addEventListener('visibilitychange', () => { if (!document.hidden) farmTokenRefresh(); });
-
-        /* ONE SIGN-IN FOR THE FARM PAGES (Juani, 26 Nov 2026: PKE Silo asked to
-         * sign in while he was in the farm app). PKE Silo and Pumps send a
-         * Google sign-in pass (an ID token) that their scripts check. The farm
-         * app only kept the email, so they had to ask Google again. Now every
-         * page on this site keeps the newest pass in localStorage
-         * ('farm_google_token', the same key in pke.html and pump.html) and
-         * uses it while it is valid (Google makes them last 1 hour). The farm
-         * app asks Google for a new one when it opens or comes back to the
-         * screen and the pass is old; with auto_select Google gives it without
-         * a click when it can. */
-        const FARM_TOKEN_KEY = 'farm_google_token';
-        function sharedTokenGet() {
-            try {
-                const t = localStorage.getItem(FARM_TOKEN_KEY);
-                if (!t) return null;
-                const p = JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-                return p.exp * 1000 > Date.now() + 60000 ? t : null;
-            } catch (e) { return null; }
-        }
-        function sharedTokenSave(t) { try { if (t) localStorage.setItem(FARM_TOKEN_KEY, t); } catch (e) {} }
-        function farmTokenRefresh(tries) {
-            if (!localStorage.getItem('auth_email') || sharedTokenGet()) return;
-            if (!window.google || !google.accounts || !google.accounts.id) {
-                if ((tries || 0) < 20) setTimeout(() => farmTokenRefresh((tries || 0) + 1), 500);
-                return;
-            }
-            const onload = document.getElementById('g_id_onload');
-            const clientId = onload && onload.getAttribute('data-client_id');
-            if (!clientId) return;
-            if (!farmTokenRefresh.done) {
-                // This replaces the sign-in button's setup, so its first sign-in
-                // still goes to handleCredentialResponse.
-                google.accounts.id.initialize({ client_id: clientId, auto_select: true, callback: r => {
-                    if (!r || !r.credential) return;
-                    sharedTokenSave(r.credential);
-                    if (!localStorage.getItem('auth_email')) handleCredentialResponse(r);
-                } });
-                farmTokenRefresh.done = true;
-            }
-            google.accounts.id.prompt();
-        }
-
-        function showUnauthorized(email) {
-            document.querySelector('.g_id_signin').classList.add('hidden');
-            document.getElementById('unauth-msg').classList.remove('hidden');
-            document.getElementById('unauth-msg').innerHTML = `
-                <p style="font-weight:bold;">Not Authorized</p>
-                <p style="font-size:14px; margin-bottom: 5px;">Email: ${email}</p>
-                <p style="font-size:12px; margin-bottom: 5px;">This account is not on the authorized list.</p>
-                <a href="mailto:${ADMIN_EMAIL}?subject=Farm App Access Request&body=Hi, please grant access to Farm One for my email: ${email}" class="btn-request-access" target="_blank">Request Access</a>
-            `;
-        }
 
         /* ===================== ADMIN INVITE LOGIC ===================== */
         async function loadAuthorizedEmails() {
