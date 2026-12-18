@@ -38,6 +38,11 @@ Who turns modules on or off: ONLY Juani, as the app owner (Juani, 18 Dec
 2026). A farm's own admin cannot. So there is an owner role above every
 farm: it creates farms and sets each farm's modules; farm admins manage
 their own farm's users and data.
+Who sees which farm (Juani, 18 Dec 2026):
+- Superuser (Juani): sees and opens ALL farms from the app.
+- Every other user sees only the farm(s) they were invited to.
+- One person can be invited to more than one farm, so the app needs a
+  farm picker (switch farm) for them; with one farm it opens straight in.
 Draft split (to agree with Juani):
 - Core, always on: map and paddocks, FARMWALK measured, BREAKS, Farm
   configuration, users.
