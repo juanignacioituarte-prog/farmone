@@ -196,7 +196,13 @@ Database); Farm One gets its own new project.
   info: name, info {water, residual, round}, herds and cows -> written to
   settings/feed (customHerds, herdCows, cows, residual, round; merge, the
   1.x herd fields kept) and settings/herds. 3. Modules: superuser only,
-  saved to farms/<farm>.modules; NOT yet used to hide anything (next).
+  saved to farms/<farm>.modules. The app hides modules that are off
+  (applyModules in farmone-auth.js, 18 Dec 2026): CSS on the buttons' ids
+  or onclick (MODULE_UI), so buttons drawn later are caught too. No module
+  set at all: liveSheets farm (Wainono) keeps everything, other farms have
+  everything off. FarmOne.moduleOn(key) for code. Treatments and Drafting
+  gate have no app button yet. Tested in the emulators: River Terrace (fert
+  + satellite), Wainono (all), a new farm (none).
   Keys: estimated, satellite, partial, feed, grazing_order, fert, silage,
   print_map, area_report, weather, health_safety, roster, vehicles,
   maintenance, pke, pumps, audio_breaks, treatments, drafting_gate.

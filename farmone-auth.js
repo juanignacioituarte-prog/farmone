@@ -48,7 +48,7 @@ if (useEmulator) {
 
 const FarmOne = window.FarmOne = {
     auth, db, F, user: null, farm: null, farms: [], isSuper: false,
-    signIn, signOut, switchFarm, createFarm,
+    signIn, signOut, switchFarm, createFarm, moduleOn: (key) => !!FarmOne.farm && moduleOn(FarmOne.farm, key),
 };
 
 // ---------------- screen ----------------
@@ -311,6 +311,46 @@ function installDataRouter(farmId, liveSheets) {
     };
 }
 
+// ---------------- modules: hide the ones that are off ----------------
+/* farms/<farm>.modules is set in wizard.html (superuser only). A module that
+ * is off loses its buttons and menu items (18 Dec 2026). The 1.x screens
+ * draw some buttons later (e.g. GRAZING ORDER in BREAKS), so this is CSS on
+ * the button's id or onclick, which also catches those.
+ * No module set at all: a farm that still reads the live sheets (Wainono)
+ * keeps everything; any other farm has every module off until it is set.
+ * Treatments and Drafting gate have no button in the app yet. */
+const MODULE_UI = {
+    estimated: ['#fw-view-estimate', '#wedge-src-estimated', '[onclick*="openGrowthPage"]'],
+    satellite: ['#btn-ndvi', '#fw-view-satellite', '#pm-bg-ndvi'],
+    partial: ['#btn-check'],
+    feed: ['#btn-mode-feed', '#btn-plan'],
+    grazing_order: ['[onclick*="openGrazingOrder"]'],
+    fert: ['[onclick*="switchDashboardMode(\'fert\')"]'],
+    silage: ['[onclick*="switchDashboardMode(\'silage\')"]'],
+    print_map: ['[onclick*="switchDashboardMode(\'print_map\')"]'],
+    area_report: ['[onclick*="switchDashboardMode(\'weekly_report\')"]'],
+    weather: ['[onclick*="switchDashboardMode(\'weather\')"]'],
+    health_safety: ['[onclick*="switchDashboardMode(\'health_safety\')"]'],
+    roster: ['[onclick*="switchDashboardMode(\'roster\')"]'],
+    vehicles: ['[onclick*="switchDashboardMode(\'vehicle_maintenance\')"]'],
+    maintenance: ['[onclick*="switchDashboardMode(\'maintenance\')"]'],
+    pke: ['[onclick*="openPkePage"]'],
+    pumps: ['[onclick*="openPumpsPage"]'],
+    audio_breaks: ['[onclick*="switchDashboardMode(\'audio_settings\')"]'],
+};
+function moduleOn(farm, key) {
+    const m = farm.modules || {};
+    if (!Object.keys(m).length) return farm.liveSheets === true;
+    return m[key] === true;
+}
+function applyModules(farm) {
+    const off = Object.keys(MODULE_UI).filter((k) => !moduleOn(farm, k));
+    let st = document.getElementById('fo-modules-off');
+    if (!st) { st = document.createElement('style'); st.id = 'fo-modules-off'; document.head.appendChild(st); }
+    st.textContent = off.length ? off.flatMap((k) => MODULE_UI[k]).join(',\n') + ' { display: none !important; }' : '';
+    farm.modulesOff = off;
+}
+
 // The phone storage is per farm (farmone-guard.js), fixed when the page loads.
 // Opening another farm saves it as the current one and reloads, once.
 async function enter(farm) {
@@ -326,6 +366,7 @@ async function enter(farm) {
     farm.liveSheets = farmDoc.liveSheets === true;
     farm.modules = farmDoc.modules || {};
     installDataRouter(farm.id, farm.liveSheets);
+    applyModules(farm);
     const u = FarmOne.user;
     const info = { email: (u.email || '').toLowerCase(), name: u.displayName || u.email, farm, isSuper: FarmOne.isSuper };
     window.dispatchEvent(new CustomEvent('farmone:ready', { detail: info }));
