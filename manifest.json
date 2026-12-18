@@ -1,6 +1,6 @@
 {
-  "name": "Wainono Farm Monitor",
-  "short_name": "WN Farm",
+  "name": "Farm One",
+  "short_name": "Farm One",
   "description": "Farm monitoring dashboard with satellite NDVI, farmwalk data, feed wedge, and break management.",
   "start_url": "./index.html",
   "display": "standalone",

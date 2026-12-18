@@ -1,4 +1,4 @@
-# FarmOne 2.0
+# Farm One (2.0) - handover notes
 
 This repo (`juanignacioituarte-prog/farmone`, `C:\dev\farmone`, page
 https://juanignacioituarte-prog.github.io/farmone/) is the 2.0 version of the
