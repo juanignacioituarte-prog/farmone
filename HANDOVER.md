@@ -48,6 +48,30 @@ Database: Juani asked whether Sheets is still right. Advice given: Firebase
 (Firestore + Google sign-in): per-farm access rules, offline saving, live
 updates, free tier; Sheets kept as an export. Not decided yet.
 
+**One database for everything (Juani, 18 Dec 2026)**
+Today the data is spread over many places (found 18 Dec 2026 in this repo):
+- Main Apps Script (`GOOGLE_SCRIPT_URL`, wainono_apps_script.js, the feed
+  sync sheet): paddocks, farmwalks, partial walks, breaks, out / out parts,
+  units, walk order, herd cows and log, feed settings, fert, silage (bales,
+  locations, products, log), farm maintenance jobs, users (auth list).
+- A second published sheet (2PACX-1vRBBR...): satellite data, the old out
+  list, calibration, feed settings CSV.
+- Map: wainono.geojson in Google Cloud Storage (ndvi-exports bucket); NDVI
+  from the farm-biomass-sync GitHub Action.
+- Own Apps Scripts, each with its own sheet: Health & Safety
+  (`HS_GOOGLE_SCRIPT_URL`), Roster (`ROSTER_GOOGLE_SCRIPT_URL`), Vehicle
+  maintenance (`VEHICLE_GOOGLE_SCRIPT_URL`).
+- Separate pages with their own scripts: pke.html, pump.html, kline.html,
+  shed.html and treatment.html (two scripts + a published sheet each).
+- gate.html (drafting gate remote): Firebase.
+- Settings only on the phone: audio and map settings, plan choices.
+Goal: in 2.0 every module of a farm keeps its data in ONE database, inside
+that farm's space (farms/<farm>/<module>/...), behind one sign-in and the
+farm's own users and roles. A module's data moves there when the module
+is rebuilt for 2.0; old sheets become read-only and then an export.
+The bound scripts (H&S, Roster, Vehicles) are not in `clasp list`, so
+their sheets still have to be found from the script editor.
+
 **Protecting the code (Juani, 18 Dec 2026: keep in the plan, do not build yet)**
 No web page can be made copy-proof: what the browser runs, it downloads.
 Agreed order, strongest first:
