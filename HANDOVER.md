@@ -46,7 +46,7 @@ Draft split (to agree with Juani):
   PKE silo and Pumps need that farm's own sensors / portal.
 Database: Juani asked whether Sheets is still right. Advice given: Firebase
 (Firestore + Google sign-in): per-farm access rules, offline saving, live
-updates, free tier; Sheets kept as an export. Not decided yet.
+updates, free tier; Sheets kept as an export. DECIDED 18 Dec 2026: Firebase.
 
 **One database for everything (Juani, 18 Dec 2026)**
 Today the data is spread over many places (found 18 Dec 2026 in this repo):
