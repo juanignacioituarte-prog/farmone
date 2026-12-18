@@ -43,6 +43,11 @@ Who sees which farm (Juani, 18 Dec 2026):
 - Every other user sees only the farm(s) they were invited to.
 - One person can be invited to more than one farm, so the app needs a
   farm picker (switch farm) for them; with one farm it opens straight in.
+- Role per farm (Juani, 18 Dec 2026): a person's role is set on each farm
+  on its own (e.g. admin on farm A, normal user on farm B). Each farm keeps
+  its own member list with roles.
+- Today (1.x) there are no real roles: isAdmin() in index.html is two
+  hard-coded emails (Juani, Adrian); everyone else signed in is a user.
 Draft split (to agree with Juani):
 - Core, always on: map and paddocks, FARMWALK measured, BREAKS, Farm
   configuration, users.
