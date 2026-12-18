@@ -50,7 +50,8 @@
     <button id="b-cancel" style="display:none">Cancel</button>
     <span id="sel-tools" style="display:none; gap:6px; align-items:center;">
       <select id="sel-kind"><option value="pivot">Pivot</option><option value="roto">Roto rainer</option><option value="other">Other irrigation</option></select>
-      <button id="b-delete" class="red">Delete</button>
+      <button id="b-delpt" class="red" style="display:none">Delete point</button>
+      <button id="b-delete" class="red">Delete shape</button>
     </span>
   </span>
   <span class="sep"></span>
@@ -74,7 +75,10 @@
  * area inside the drawn irrigation (all shapes joined first, so overlaps are
  * not counted twice). A paddock's % can be set by hand instead (override).
  * Saved as farms/<farm>/settings/irrigation:
- *   shapes    [{id, kind, name, center {lat,lng}, radiusM} | {id, kind, name, vertices [{lat,lng}]}]
+ *   shapes    [{id, kind, name, vertices [{lat,lng}]}]  - every shape is a polygon
+ *             edited like a break (pivots start as a 24-point circle, so corner
+ *             arms can be pulled out; an old {center, radiusM} circle is turned
+ *             into points when it is read)
  *   overrides {paddock name: 0..100}   (set by hand, wins over the map)
  *   pct       {paddock name lower case: 0..100}  <- what GR and the app read
  *   updatedAt, updatedBy
@@ -85,13 +89,22 @@ const [{ initializeApp }, A, F] = await Promise.all([
   import(SDK + 'firebase-app.js'), import(SDK + 'firebase-auth.js'), import(SDK + 'firebase-firestore.js'),
 ]);
 const SUPERUSERS = ['juanignacioituarte@gmail.com'];   // must match firestore.rules
-/* Wainono's paper map (18 Dec 2026): the paddocks shown red (dryland). Used as
- * hand-set 0% the first time Wainono's irrigation map is opened, before any
- * irrigation is drawn. */
-const START_DRY = {
-  wainono: ['C1', 'WOOLSHED', 'T19', 'U1', 'U2', 'L9', 'Q1', 'Q2', 'Q3', 'Q4', 'K6', 'Council 1', 'Council 2',
-    'Council 3', 'Council 4', 'Council 5', 'Council 6', 'Dobbs Kale', 'H1', 'H2', 'H3', 'L8', 'L8A', '34 Dry'],
-};
+/* A farm's starting irrigation, used the first time its map is opened (no
+ * settings/irrigation yet). Wainono's (18 Dec 2026) is copied from the paper
+ * farm map: 5 pivot circles fitted to the paddocks each pivot waters, and the
+ * roto rainer blocks (A, E/F, G, T18) outlined. Juani fixes the shapes. */
+const START_FILE = { wainono: 'irrigation-start-wainono.json' };
+const PIVOT_POINTS = 24;
+function circlePoints(c, radiusM) {
+  const out = [];
+  for (let i = 0; i < PIVOT_POINTS; i++) {
+    const t = 2 * Math.PI * i / PIVOT_POINTS;
+    out.push({ lat: c.lat + radiusM * Math.sin(t) / 111320,
+               lng: c.lng + radiusM * Math.cos(t) / (111320 * Math.cos(c.lat * Math.PI / 180)) });
+  }
+  return out;
+}
+const asPolygon = (s) => (s.vertices ? s : { id: s.id, kind: s.kind, name: s.name || '', vertices: circlePoints(s.center, s.radiusM) });
 
 const cfg = Object.assign({}, window.FARMONE_FIREBASE_CONFIG);
 if (/\.(web\.app|firebaseapp\.com)$/.test(location.hostname)) cfg.authDomain = location.hostname;
@@ -119,6 +132,7 @@ let tab = 'pdk';          // 'pdk' | 'draw'
 let mode = null;          // null | 'pivot' | 'area'
 let draft = [];           // points while drawing
 let selected = null;      // shape id
+let selPoint = null;      // index of the chosen point of the selected shape
 
 const map = L.map('map', { zoomControl: true });
 L.tileLayer('https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', { maxZoom: 20 }).addTo(map);
@@ -127,13 +141,14 @@ const shapeLayer = L.layerGroup().addTo(map);
 const editLayer = L.layerGroup().addTo(map);
 
 // ---------- geometry ----------
-const shapeFeature = (s) => s.radiusM
-  ? turf.circle([s.center.lng, s.center.lat], s.radiusM, { units: 'meters', steps: 96 })
-  : turf.polygon([[...s.vertices, s.vertices[0]].map((p) => [p.lng, p.lat])]);
+const shapeFeature = (s) => turf.polygon([[...s.vertices, s.vertices[0]].map((p) => [p.lng, p.lat])]);
 
 function computeMapPct() {
   mapPct = {};
-  const feats = shapes.filter((s) => s.radiusM || (s.vertices && s.vertices.length >= 3)).map(shapeFeature);
+  const feats = [];
+  shapes.forEach((s) => { if (s.vertices && s.vertices.length >= 3) { try { feats.push(turf.unkinkPolygon(shapeFeature(s))); } catch (e) {} } });
+  // a shape dragged into a figure eight is split into its parts
+  for (let i = feats.length - 1; i >= 0; i--) if (feats[i].type === 'FeatureCollection') feats.splice(i, 1, ...feats[i].features);
   let water = null;
   try {
     water = feats.length === 0 ? null : feats.length === 1 ? feats[0] : turf.union(turf.featureCollection(feats));
@@ -181,9 +196,9 @@ function drawShapes() {
     const on = s.id === selected;
     const style = { color: on ? '#ffeb3b' : '#00bcd4', weight: on ? 4 : 3, dashArray: on ? null : '8 6', fillColor: '#00bcd4',
       fillOpacity: tab === 'draw' ? 0.2 : 0.05, interactive: edit, bubblingMouseEvents: false };
-    const lay = s.radiusM ? L.circle([s.center.lat, s.center.lng], Object.assign({ radius: s.radiusM }, style))
-      : L.polygon(s.vertices.map((p) => [p.lat, p.lng]), style);
-    if (edit) lay.on('click', () => { selected = s.id; refresh(); });
+    const lay = L.polygon(s.vertices.map((p) => [p.lat, p.lng]), style);
+    if (s.name) lay.bindTooltip(esc(s.name), { direction: 'center', className: 'pdk-lab' });
+    if (edit) lay.on('click', () => { selected = s.id; selPoint = null; refresh(); });
     lay.addTo(shapeLayer);
     if (on && edit) handles(s);
   });
@@ -195,20 +210,34 @@ function drawShapes() {
   if (mode === 'pivot' && draft.length) L.circleMarker(draft[0], { radius: 6, color: '#ffeb3b', fillOpacity: 1, interactive: false }).addTo(editLayer);
 }
 
-const handleIcon = L.divIcon({ className: '', html: '<div style="width:18px;height:18px;border-radius:50%;background:#ffeb3b;border:2px solid #2c3e50;margin:-9px 0 0 -9px"></div>' });
+/* Editing a shape, like a break: drag a yellow point to move it; drag a small
+ * white dot (half way along an edge) to add a point there - that is how a
+ * corner arm is pulled out; tap a yellow point and "Delete point" to remove
+ * it; drag the ✥ in the middle to move the whole shape. */
+const dot = (size, bg, border, html) => L.divIcon({ className: '', iconSize: [0, 0],
+  html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${bg};border:2px solid ${border};margin:-${size / 2 + 2}px 0 0 -${size / 2 + 2}px;display:flex;align-items:center;justify-content:center;font-size:14px;line-height:1">${html || ''}</div>` });
+const pointIcon = dot(16, '#ffeb3b', '#2c3e50');
+const pointOnIcon = dot(20, '#e74c3c', '#fff');
+const midIcon = dot(10, 'rgba(255,255,255,.85)', '#2c3e50');
+const moveIcon = dot(26, '#fff', '#2c3e50', '✥');
 function handles(s) {
-  if (s.radiusM) {
-    const c = L.marker([s.center.lat, s.center.lng], { draggable: true, icon: handleIcon }).addTo(editLayer);
-    const edgePos = () => { const ll = L.latLng(s.center.lat, s.center.lng); return L.latLng(ll.lat, ll.lng + s.radiusM / (111320 * Math.cos(ll.lat * Math.PI / 180))); };
-    const e = L.marker(edgePos(), { draggable: true, icon: handleIcon }).addTo(editLayer);
-    c.on('dragend', () => { const p = c.getLatLng(); s.center = { lat: p.lat, lng: p.lng }; changed(); });
-    e.on('dragend', () => { s.radiusM = Math.round(map.distance([s.center.lat, s.center.lng], e.getLatLng())); changed(); });
-  } else {
-    s.vertices.forEach((v, i) => {
-      const m = L.marker([v.lat, v.lng], { draggable: true, icon: handleIcon }).addTo(editLayer);
-      m.on('dragend', () => { const p = m.getLatLng(); s.vertices[i] = { lat: p.lat, lng: p.lng }; changed(); });
-    });
-  }
+  const n = s.vertices.length;
+  s.vertices.forEach((v, i) => {
+    const m = L.marker([v.lat, v.lng], { draggable: true, icon: i === selPoint ? pointOnIcon : pointIcon, zIndexOffset: 1000 }).addTo(editLayer);
+    m.on('click', (e) => { L.DomEvent.stopPropagation(e); selPoint = i === selPoint ? null : i; refresh(); });
+    m.on('dragend', () => { const p = m.getLatLng(); s.vertices[i] = { lat: p.lat, lng: p.lng }; selPoint = null; changed(); });
+  });
+  s.vertices.forEach((v, i) => {
+    const w = s.vertices[(i + 1) % n];
+    const mid = L.marker([(v.lat + w.lat) / 2, (v.lng + w.lng) / 2], { draggable: true, icon: midIcon }).addTo(editLayer);
+    mid.on('dragend', () => { const p = mid.getLatLng(); s.vertices.splice(i + 1, 0, { lat: p.lat, lng: p.lng }); selPoint = null; changed(); });
+  });
+  const c = s.vertices.reduce((o, p) => ({ lat: o.lat + p.lat / n, lng: o.lng + p.lng / n }), { lat: 0, lng: 0 });
+  const mv = L.marker([c.lat, c.lng], { draggable: true, icon: moveIcon }).addTo(editLayer);
+  mv.on('dragend', () => {
+    const p = mv.getLatLng(), dLat = p.lat - c.lat, dLng = p.lng - c.lng;
+    s.vertices = s.vertices.map((q) => ({ lat: q.lat + dLat, lng: q.lng + dLng })); selPoint = null; changed();
+  });
 }
 
 function paddockPopup(p, at) {
@@ -260,11 +289,12 @@ function refresh() {
   const sel = shapes.find((s) => s.id === selected);
   $('sel-tools').style.display = sel && !mode ? 'inline-flex' : 'none';
   if (sel) $('sel-kind').value = sel.kind || 'pivot';
+  $('b-delpt').style.display = sel && selPoint != null ? '' : 'none';
   $('b-save').disabled = !dirty;
   if (tab === 'pdk') help(shapes.length ? 'Tap a paddock to see its irrigated %, or set it by hand.' : 'No irrigation drawn yet: every paddock counts as irrigated, unless set by hand. Use "Draw irrigation" to draw the pivots and areas.');
   else if (mode === 'pivot') help(draft.length ? 'Now tap the edge of the circle.' : 'Tap the centre of the pivot.');
   else if (mode === 'area') help(`Tap the corners of the irrigated area (${draft.length} so far), then "Finish area".`);
-  else help(sel ? 'Drag the yellow dots to move or resize it. Change its type, or delete it.' : 'Add a pivot circle or an area. Tap a drawn shape to change it.');
+  else help(sel ? `${sel.name ? sel.name + ': ' : ''}drag a yellow point to move it, drag a small white dot to add a point (corner arms), tap a point to delete it, drag ✥ to move the shape.` : 'Add a pivot circle or an area. Tap a drawn shape to change it.');
   drawShapes();
   drawPaddocks();
 }
@@ -282,6 +312,12 @@ $('b-finish').onclick = () => {
   const s = { id: newId(), kind: 'roto', name: '', vertices: draft.map((p) => ({ lat: p.lat, lng: p.lng })) };
   shapes.push(s); selected = s.id; mode = null; draft = []; changed();
 };
+$('b-delpt').onclick = () => {
+  const s = shapes.find((x) => x.id === selected);
+  if (!s || selPoint == null) return;
+  if (s.vertices.length <= 3) { alert('A shape needs at least 3 points. Delete the shape instead.'); return; }
+  s.vertices.splice(selPoint, 1); selPoint = null; changed();
+};
 $('b-delete').onclick = () => {
   if (!confirm('Delete this irrigation shape?')) return;
   shapes = shapes.filter((s) => s.id !== selected); selected = null; changed();
@@ -292,11 +328,12 @@ map.on('click', (e) => {
   if (mode === 'pivot') {
     if (!draft.length) { draft = [e.latlng]; refresh(); return; }
     const c = draft[0];
-    const s = { id: newId(), kind: 'pivot', name: '', center: { lat: c.lat, lng: c.lng }, radiusM: Math.round(map.distance(c, e.latlng)) };
-    if (s.radiusM < 20) return;
+    const radiusM = Math.round(map.distance(c, e.latlng));
+    if (radiusM < 20) return;
+    const s = { id: newId(), kind: 'pivot', name: 'Pivot ' + (shapes.filter((x) => x.kind === 'pivot').length + 1), vertices: circlePoints({ lat: c.lat, lng: c.lng }, radiusM) };
     shapes.push(s); selected = s.id; mode = null; draft = []; changed();
   } else if (mode === 'area') { draft.push(e.latlng); refresh(); }
-  else if (selected) { selected = null; refresh(); }
+  else if (selected) { selected = null; selPoint = null; refresh(); }
 });
 
 $('b-save').onclick = async () => {
@@ -340,13 +377,14 @@ A.onAuthStateChanged(auth, async (user) => {
     }).filter((p) => p.feature.geometry.coordinates.length);
     const ir = await F.getDoc(F.doc(db, `farms/${FARM}/settings/irrigation`));
     if (ir.exists()) {
-      shapes = ir.data().shapes || [];
+      shapes = (ir.data().shapes || []).map(asPolygon);
       overrides = ir.data().overrides || {};
-    } else if (START_DRY[FARM]) {
-      const want = new Set(START_DRY[FARM].map(low));
-      paddocks.forEach((p) => { if (want.has(low(p.name))) overrides[p.name] = 0; });
-      dirty = true;
-      say('Started from the farm map: its dryland paddocks are set to 0%. Check, then Save.');
+    } else if (START_FILE[FARM]) {
+      try {
+        shapes = (await (await fetch(START_FILE[FARM], { cache: 'no-store' })).json()).map(asPolygon);
+        dirty = true;
+        say('Started from the paper farm map: pivots and roto rainer blocks. Fix the shapes, then Save.');
+      } catch (e) { console.warn('no starting map', e); }
     }
   } catch (e) {
     console.error(e);
@@ -358,7 +396,7 @@ A.onAuthStateChanged(auth, async (user) => {
   if (b.isValid()) map.fitBounds(b, { padding: [10, 10] });
   computeMapPct();
   refresh();
-  window.FarmOneIrrigation = { get shapes() { return shapes; }, get mapPct() { return mapPct; }, pctOf, map, db, F, auth };   // for tests
+  window.FarmOneIrrigation = { get shapes() { return shapes; }, get mapPct() { return mapPct; }, pctOf, map, editLayer, db, F, auth };   // for tests
 });
 </script>
 </body>
