@@ -77,7 +77,20 @@ Split (core AGREED with Juani 18 Dec 2026):
   they are separate pages with their own sign-in and data (treatment: two
   Apps Scripts + a published sheet; gate: its own Firebase project). To do:
   bring them INTO the app as modules (same sign-in, same farm, same
-  Firebase), like the others. Way to do it: still to agree with Juani.
+  Firebase), like the others.
+- How page modules join the app (AGREED with Juani 18 Dec 2026), for
+  Treatments, Drafting gate, PKE silo and Pumps:
+  * The ⋮ menu shows the module only when it is on for this farm.
+  * It opens in the SAME window (not a new tab), with a back button to the
+    map, and is told the farm (e.g. treatment.html?farm=<farm>).
+  * The page uses Farm One's Firebase sign-in (the same site, so it is
+    already signed in) and saves under farms/<farm>/<module>/.
+  Why: today PKE and Pumps ask for sign-in and often never finish. The app
+  keeps only `auth_email` forever, but their scripts need a Google ID token,
+  which lasts 1 hour (`farm_google_token`); and openInNewTab() on a phone
+  leaves the home-screen app for the browser (on iPhone it has its own
+  storage, and the Google prompt there is often blocked). Firebase renews
+  its token by itself, and the same window keeps the home-screen app.
 - Some need another one: Fert needs BREAKS; Estimated needs FARMWALK; Grazing
   order needs Estimated; Satellite needs the NDVI sync for that farm's map;
   PKE silo and Pumps need that farm's own sensors / portal.
