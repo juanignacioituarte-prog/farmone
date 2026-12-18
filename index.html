@@ -1326,6 +1326,7 @@
     <!-- Farm One 2.0: Firebase sign-in, invites and farm picker -->
     <script src="firebase-config.js"></script>
     <script type="module" src="farmone-auth.js"></script>
+    <style>.fw-view-hide { display: none !important; }</style>
 </head>
 <body>
     <div id="distance-debug-overlay">
@@ -1810,7 +1811,7 @@
                         </div>
                     </div>
                     <!-- ADD: entering real covers -->
-                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <div id="fw-row-add" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                         <span class="fw-hide-on-entry" style="flex:0 0 44px; font-size:9px; font-weight:bold; color:#95a5a6; letter-spacing:0.5px;">ADD</span>
                         <button id="btn-farmwalk-entry" onclick="farmwalkButton()" style="background:#27ae60; color:white; border:none; padding:8px 12px; border-radius:6px; font-weight:bold; font-size:12px; cursor:pointer; display:flex; align-items:center; gap:5px; transition:0.2s;">
                             <span>+</span> Farmwalk
@@ -1825,7 +1826,7 @@
                         <span id="farmwalk-progress" style="display:none; font-size:12px; font-weight:bold; color:#27ae60;"></span>
                     </div>
                     <!-- TOOLS -->
-                    <div class="fw-hide-on-entry" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <div id="fw-row-tools" class="fw-hide-on-entry" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                         <span style="flex:0 0 44px; font-size:9px; font-weight:bold; color:#95a5a6; letter-spacing:0.5px;">TOOLS</span>
                         <button id="btn-plan" onclick="switchDashboardMode('plan')" style="background:#8e44ad; color:white; border:none; padding:8px 12px; border-radius:6px; font-weight:bold; font-size:12px; cursor:pointer; display:flex; align-items:center; gap:5px; transition:0.2s;">📊 PLAN</button>
                         <button id="btn-farmwalk-history" onclick="switchDashboardMode('farmwalk_history')" style="background:#16a085; color:white; border:none; padding:8px 12px; border-radius:6px; font-weight:bold; font-size:12px; cursor:pointer; display:flex; align-items:center; gap:5px; transition:0.2s;">🕘 HISTORY</button>
@@ -12004,6 +12005,14 @@ Cancel = pick another date.`);
                 chkBtn.innerHTML = mode === 'check' ? '✕ PARTIAL' : '+ PARTIAL';
                 chkBtn.style.background = mode === 'check' ? '#34495e' : '#c0392b';
             }
+            /* ADD and TOOLS by view (Juani, 18 Dec 2026): all of them on MEASURED
+             * (and + PARTIAL, which is part of it); ESTIMATED keeps only GROWTH;
+             * SATELLITE none. A class, so the module hiding stays as it is. */
+            const measured = (mode === 'manual' || mode === 'check');
+            const hide = (id, on) => { const el = document.getElementById(id); if (el) el.classList.toggle('fw-view-hide', on); };
+            hide('fw-row-add', !measured);
+            hide('fw-row-tools', mode === 'satellite');
+            ['btn-plan', 'btn-farmwalk-history', 'btn-grazing-order'].forEach(id => hide(id, !measured));
             updateBreaksToggleButton();
         }
 
