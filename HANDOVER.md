@@ -177,6 +177,13 @@ Database); Farm One gets its own new project.
   F (Firestore functions), switchFarm(), signOut(), createFarm() }.
   Menu: first item "🏠 <farm> (switch farm)", and "Sign out".
   On *.web.app / *.firebaseapp.com, authDomain = the page's own address.
+  For that, the OAuth client "Web client (auto created by Google Service)"
+  (Google Cloud > Credentials) lists https://farmone-76b21.web.app as an
+  origin and https://farmone-76b21.web.app/__/auth/handler as a redirect URI
+  (added 18 Dec 2026; without it: Error 400 redirect_uri_mismatch). A new
+  address (own domain) needs the same two entries.
+  Real sign-in tested by Juani 18 Dec 2026 on web.app: it worked, and he
+  created the first farm "Wainono" as superuser.
   SUPERUSERS in farmone-auth.js must match isSuper() in firestore.rules.
 - Still 1.x underneath: whatever farm is open, the screens read and show
   the live Wainono sheets (writes refused by the guard). Each module moves
