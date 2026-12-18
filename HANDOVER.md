@@ -71,7 +71,13 @@ Split (core AGREED with Juani 18 Dec 2026):
 - Modules: Estimated covers (growth model), Satellite / NDVI, Partial walks,
   Feed / Plan, Grazing order, Fert, Silage, Print map, Weekly area report,
   Weather, Health & Safety, Roster, Vehicle maintenance, Farm maintenance,
-  PKE silo, Pumps, Audio aid for breaks.
+  PKE silo, Pumps, Audio aid for breaks, Cow treatments (treatment.html),
+  Drafting gate (gate.html).
+- Treatments and Drafting gate added as modules by Juani 18 Dec 2026. Today
+  they are separate pages with their own sign-in and data (treatment: two
+  Apps Scripts + a published sheet; gate: its own Firebase project). To do:
+  bring them INTO the app as modules (same sign-in, same farm, same
+  Firebase), like the others. Way to do it: still to agree with Juani.
 - Some need another one: Fert needs BREAKS; Estimated needs FARMWALK; Grazing
   order needs Estimated; Satellite needs the NDVI sync for that farm's map;
   PKE silo and Pumps need that farm's own sensors / portal.
@@ -184,7 +190,6 @@ commit as the code.
 | `shed.html` | Shed cow display log viewer (own project: `G:\My Drive\Apps\shed-cow-display`) |
 | `gr.html` | Pasture growth prediction page (own project: `G:\My Drive\Apps\pasture-growth`) |
 | `kline.html` | K-line mover: GPS app to shift K-line irrigators (own project: `G:\My Drive\Apps\kline-mover`) |
-| `index viejo.html`, `test.html` | Old copies. **Ignore them.** Only `index.html` is live |
 
 ---
 
@@ -197,11 +202,9 @@ commit as the code.
 3. **Bump the version on every release**: the `v1.1.xx` string in `index.html`
    (it appears twice - use `sed -i "s/v1\.1\.99/v1.1.100/g"`) and `CACHE_NAME`
    in `sw.js`. Without the bump, phones keep the old file.
-4. **Never test against the live sheet.** `index.html` has a guard: on
-   `file://` every POST to `script.google.com` is refused. For local testing,
-   copy `index.html` somewhere else, replace
-   `const IS_LOCAL_COPY = location.protocol === 'file:';` with
-   `const IS_LOCAL_COPY = true;`, and serve that copy (see section 6).
+4. **Never test against the live sheet.** In Farm One, farmone-guard.js
+   refuses every POST to `script.google.com`, everywhere (see the 2.0
+   section). The old file:// guard (IS_LOCAL_COPY) was removed 18 Dec 2026.
 5. **Write simple English** in the app text and in replies. Short sentences.
 6. Commit messages: plain English, say what changed and why.
 
@@ -681,13 +684,9 @@ has it.
 There is no build step. Test a copy, never the live app.
 
 ```bash
-# 1. copy the app and turn the write guard on
-S=/tmp/site; mkdir -p $S
-cp index.html $S/index.html
-sed -i "s/const IS_LOCAL_COPY = location.protocol === 'file:';/const IS_LOCAL_COPY = true;/" $S/index.html
-
-# 2. serve it (node, python may not be installed)
-node -e "const h=require('http'),f=require('fs');h.createServer((q,s)=>{f.readFile('$S/index.html',(e,d)=>{s.writeHead(200,{'Content-Type':'text/html'});s.end(d)})}).listen(8765)"
+# Farm One: the guard is always on, so serve the repo folder itself
+# (index.html needs farmone-guard.js next to it). Run from the repo folder.
+node -e "const h=require('http'),f=require('fs'),p=require('path');h.createServer((q,s)=>{let u=decodeURIComponent(q.url.split('?')[0]);if(u.endsWith('/'))u+='index.html';f.readFile(p.join(process.cwd(),u),(e,d)=>{if(e){s.writeHead(404);return s.end()}s.writeHead(200,{'Content-Type':u.endsWith('.js')?'text/javascript':'text/html'});s.end(d)})}).listen(8765)"
 ```
 
 Then open `http://localhost:8765/`. The copy reads real data but refuses every
@@ -813,8 +812,10 @@ Added 3 October 2026:
 - kg DM per bale and "t DM on hand" (v1.1.14, script `2026-10-03-b`).
 - Silage idea not built: link the stock to the Silage card on the FEED screen
   (take what is fed each day).
-- Old tracked files still in the repo: `riverterrace-main\`, `index viejo.html`,
-  `test.html`, `diff.txt`, `diff_local.txt`. Removing them needs its own commit.
+- Farm One, 18 Dec 2026: removed old files (`riverterrace-main\`,
+  `index viejo.html`, `test.html`, `diff.txt`, `diff_local.txt`,
+  `cloud_breaks*.json`, `ANTIGRAVITY_CONTEXT.md`, `check_syntax.js`) and 7
+  unused functions in index.html. They are still in wainono.
 - There is no `.gitignore`. Add files to git by name only.
 - The names with `wainono` in them (repo, live address, cache name, the word in
   the app, the title of this file) stay until Juani says. A farm setup system

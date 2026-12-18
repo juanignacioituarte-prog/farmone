@@ -2864,41 +2864,6 @@
         const HS_GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxMYjvvuAoNrqzQSECZ_Jit2hN7L1uRyAQCmg1qzusXeRmZiZ4DLoOCxJCsorPBNcRu/exec";
         const ROSTER_GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx_qBldXyEMoIev8kxT8mCOZGSZBTlnymEsBA6pMLiJGboKVBYEryrMJDSzIdeIdlVUfA/exec";
 
-        /* === LOCAL COPY SAFETY RAIL ===
-         * The script URLs above are baked into the file, so a copy of this page
-         * opened straight off disk talks to the real farm's sheets. Touching any
-         * input there fires the 1.5s autosave and overwrites live settings with
-         * whatever that copy happens to be holding - which is how a stray local
-         * copy can wipe the herd list.
-         *
-         * On file:// we let reads through, so a local copy still shows real data,
-         * and refuse every write. The refusal is shaped like the Apps Script's own
-         * error reply, so each caller shows its normal "saved on this device only"
-         * message instead of failing in some new way. None of this runs on the
-         * published site - the branch is dead unless the protocol is file:.
-         */
-        const IS_LOCAL_COPY = location.protocol === 'file:';
-        if (IS_LOCAL_COPY) {
-            const realFetch = window.fetch.bind(window);
-            window.fetch = function(input, init) {
-                const url = typeof input === 'string' ? input : ((input && input.url) || '');
-                const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
-                if (method === 'POST' && url.indexOf('script.google.com') !== -1) {
-                    console.warn('Local copy: refused to write to the live sheet.', init && init.body);
-                    return Promise.resolve(new Response(
-                        JSON.stringify({ status: 'error', message: 'local copy: cloud writes are disabled' }),
-                        { status: 200, headers: { 'Content-Type': 'application/json' } }
-                    ));
-                }
-                return realFetch(input, init);
-            };
-            window.addEventListener('DOMContentLoaded', function() {
-                const tag = document.createElement('div');
-                tag.textContent = 'LOCAL COPY — READ ONLY';
-                tag.style.cssText = 'position:fixed; bottom:0; left:0; z-index:99999; background:#e67e22; color:#fff; font:bold 10px/1 sans-serif; padding:4px 8px; border-top-right-radius:6px; pointer-events:none;';
-                document.body.appendChild(tag);
-            });
-        }
 
         /* Health & Safety State */
         let hsStaff = JSON.parse(localStorage.getItem('hs_staff')) || [];
@@ -3409,11 +3374,6 @@
                 if (typeof updateGeoStyles === 'function') updateGeoStyles();
             }
         }
-        function grCorrText() {
-            return GR.corr.applied
-                ? `growth corrected ×${GR.corr.factor.toFixed(2)} from the walk on ${fmtNZ(GR.corr.date)} (${GR.corr.n} paddocks)`
-                : `growth not corrected yet: no walk with ${GR_CORR_MIN_N} or more clean paddocks`;
-        }
 
         // The farm average growth on one day, kgDM/ha/day (corrected).
         function growthOn(date) { return GR.daily.get(grIso(date)); }
@@ -3809,9 +3769,6 @@
         }
         function closeGrowthCompare() { const w = document.getElementById('growth-compare-modal'); if (w) w.remove(); }
 
-        function toggleEstimateView() {
-            switchDashboardMode(currentDashboardMode === 'estimate' ? 'manual' : 'estimate');
-        }
 
         /* ---- CHECK: a partial farmwalk to test the estimate ----
          * Groups (Juani, 13 Oct 2026), worked out from the walks BEFORE today:
@@ -4692,36 +4649,6 @@
                 ? `<br><span style="color:#c0392b; font-weight:bold;">spread ASAP${x.lastSpread ? ` · last ${x.days} d ago` : ' · no spread yet'}</span>`
                 : `<br><span style="color:#e67e22;">wait: ${fertNDays()} days from ${fmtNZ(x.lastSpread)} = ${fmtNZ(x.okFrom)}</span>`;
         }
-        function openFertAsap() {
-            closeFertAsap();
-            const st = Object.values(fertNStatus());
-            const fmtHa = v => (Math.round(v * 10) / 10).toFixed(1);
-            const haOf = x => Number(paddockAreaFor(x.f.name)) || 0;
-            const asap = st.filter(x => x.state === 'asap').sort((a, b) => (b.days == null ? 9999 : b.days) - (a.days == null ? 9999 : a.days) || a.grazed - b.grazed);
-            const wait = st.filter(x => x.state === 'wait').sort((a, b) => a.okFrom - b.okFrom);
-            const table = (list, last) => `<table style="width:100%; font-size:12px; border-collapse:collapse;">
-                <tr style="color:#7f8c8d; font-size:10px;"><td>Paddock</td><td>Grazed</td><td>Last spread</td><td style="text-align:right;">${last}</td><td style="text-align:right;">ha</td></tr>
-                ${list.map(x => `<tr style="border-top:1px solid #eee; cursor:pointer;" onclick="closeFertAsap(); fertGoTo('${escUnit(x.f.name).replace(/&#39;/g, '')}')">
-                    <td style="padding:4px 0;"><b>${escUnit(x.f.name)}</b> <span style="font-size:10px; color:#7f8c8d;">R${x.round}</span></td><td>${fmtNZ(x.grazed)}</td>
-                    <td>${x.lastSpread ? fmtNZ(x.lastSpread) : '<span style="color:#7f8c8d;">none</span>'}</td>
-                    <td style="text-align:right; font-weight:bold;">${x.state === 'asap' ? (x.days == null ? '--' : x.days + ' d') : fmtNZ(x.okFrom)}</td>
-                    <td style="text-align:right;">${fmtHa(haOf(x))}</td></tr>`).join('')}</table>`;
-            const wrap = document.createElement('div');
-            wrap.id = 'fert-asap-modal';
-            wrap.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:4000; display:flex; align-items:center; justify-content:center; padding:15px;';
-            wrap.innerHTML = `<div style="background:#fff; border-radius:10px; padding:14px 16px; width:100%; max-width:520px; max-height:88vh; overflow-y:auto;">
-                <div style="display:flex; justify-content:space-between; align-items:center;"><h3 style="margin:0; font-size:16px;">🚜 Nitrogen to spread</h3>
-                <button onclick="closeFertAsap()" style="background:none; border:none; font-size:22px; color:#95a5a6; cursor:pointer;">&times;</button></div>
-                <div style="font-size:11px; color:#7f8c8d; margin:4px 0 8px;">Grazed, no fert ordered yet for that grazing. Rule: ${fertNDays()} days between spreads.</div>
-                <div style="font-size:13px; font-weight:bold; color:#c0392b; border-bottom:2px solid #c0392b; padding-bottom:3px;">Spread ASAP: ${asap.length} paddock${asap.length === 1 ? '' : 's'} · ${fmtHa(asap.reduce((a, x) => a + haOf(x), 0))} ha</div>
-                ${asap.length ? table(asap, 'Since spread') : '<div style="font-size:12px; color:#7f8c8d; padding:6px 0;">None.</div>'}
-                <div style="font-size:13px; font-weight:bold; color:#e67e22; border-bottom:2px solid #e67e22; padding-bottom:3px; margin-top:12px;">Waiting for the ${fertNDays()} days: ${wait.length} · ${fmtHa(wait.reduce((a, x) => a + haOf(x), 0))} ha</div>
-                ${wait.length ? table(wait, 'OK from') : '<div style="font-size:12px; color:#7f8c8d; padding:6px 0;">None.</div>'}
-            </div>`;
-            wrap.addEventListener('click', e => { if (e.target === wrap) closeFertAsap(); });
-            document.body.appendChild(wrap);
-        }
-        function closeFertAsap() { const w = document.getElementById('fert-asap-modal'); if (w) w.remove(); }
 
         function setFertStatus(msg, col) { const el = document.getElementById('fert-status'); if (el) { el.textContent = msg; el.style.color = col || '#7f8c8d'; } }
         /* Saving ticks (15 Oct 2026): every change goes into a queue kept on the
@@ -12022,11 +11949,6 @@ Cancel = pick another date.`);
             renderBreaksOnMap();
         }
 
-        /* ---- SATELLITE button, inside the FARMWALK bar ---- */
-        function toggleSatelliteView() {
-            switchDashboardMode(currentDashboardMode === 'satellite' ? 'manual' : 'satellite');
-        }
-
         /* The FARMWALK bar (Juani, 13 Oct 2026): VIEW (MEASURED / ESTIMATED /
          * SATELLITE, which covers are shown), ADD (+ Farmwalk, + PARTIAL),
          * TOOLS (PLAN, HISTORY, GROWTH) and FILTER (units, breaks). */
@@ -14300,33 +14222,6 @@ Cancel = pick another date.`);
         }
 
 
-        function getCompressedBreaks() {
-            return savedBreaks.map(b => {
-                const cb = {
-                    id: b.id,
-                    name: b.name,
-                    paddock: b.paddock,
-                    vertices: b.vertices ? b.vertices.map(v => ({ lat: Number(v.lat.toFixed(6)), lng: Number(v.lng.toFixed(6)) })) : [],
-                    areaSqm: Math.round(b.areaSqm || 0),
-                    areaHa: Number((b.areaHa || 0).toFixed(3)),
-                    distanceMeters: Math.round(b.distanceMeters || 0),
-                    cropWidthMeters: Number((b.cropWidthMeters || 0).toFixed(2)),
-                    cropMode: b.cropMode,
-                    createdAt: b.createdAt,
-                    createdBy: b.createdBy,
-                    group: b.group
-                };
-                if (b.comment) cb.comment = b.comment;
-                if (b.lastEditedBy) cb.lastEditedBy = b.lastEditedBy;
-                if (b.lastEditedAt) cb.lastEditedAt = b.lastEditedAt;
-                if (b.isCropBreak) cb.isCropBreak = b.isCropBreak;
-                if (b.cropStatus) cb.cropStatus = b.cropStatus;
-                if (b.isDeleted) cb.isDeleted = true;
-                if (b.deletedBy) cb.deletedBy = b.deletedBy;
-                if (b.deletedAt) cb.deletedAt = b.deletedAt;
-                return cb;
-            });
-        }
 
         let syncTimeoutId = null;
 
@@ -15857,11 +15752,6 @@ Cancel = pick another date.`);
             highlightSelectedBreaksOnMap();
         }
 
-        function setCropMeasurementMode(mode) {
-            if (isDrawingBreak) return;
-            cropMeasurementMode = mode;
-            renderBreaksDashboard();
-        }
 
         function toggleBreakSelection(breakId, event) {
             if (event) event.stopPropagation();
