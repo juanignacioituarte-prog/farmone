@@ -7,7 +7,7 @@
     "ignore": [
       "firebase.json",
       "firestore.rules",
-      "HANDOVER.md",
+      "HANDOVER.md", "NDVI-PLAN.md",
       "README.md",
       "*_apps_script.js",
       "watermetrics_bookmarklet.*",
