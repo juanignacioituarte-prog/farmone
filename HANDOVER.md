@@ -19,13 +19,23 @@ them.
 
 ## 2.0 plan (not built yet)
 
-**Before anyone uses 2.0 for real**
-1. Own data: it still uses the SAME Apps Script and Google Sheet as the live
-   app, so a save here changes real farm data. Give 2.0 its own script and
-   sheet (or a write guard) first.
-2. Own phone storage: /farmone/ and /wainono/ share one browser origin, so
-   they share localStorage keys (`wn_farmwalk_draft`, `farm_breaks`, caches).
-   Give 2.0 its own key prefix.
+**Kept apart from the live app: DONE 18 Dec 2026 (farmone-guard.js)**
+`farmone-guard.js` is the FIRST script of every page except gate.html:
+1. No saves: every POST to script.google.com is refused with an Apps
+   Script style error, so screens show their normal "not saved" message.
+   Reads (GET) still show live data; checked that the scripts' doGet only
+   reads. An orange tag "FARM ONE 2.0 TEST - NOT SAVED" shows on the page.
+   Remove this part only when no page talks to the live scripts any more.
+2. Own phone storage: every localStorage key gets the prefix `farmone:`
+   (patched on Storage.prototype). So 2.0 starts empty on a phone (sign in
+   again) and never touches /wainono/'s drafts, breaks or sign-in.
+3. sw.js: caches are named `farmone-v...` and it only deletes `farmone-`
+   caches. Live-app fix for the OTHER session: wainono's sw.js deletes every
+   cache that is not its own name, so it also deletes Farm One's cache
+   (harmless, the page just downloads again); filter by its own prefix.
+Not guarded: gate.html (drafting gate remote, its own Firebase project,
+controls the real gate). Tested 18 Dec 2026 on localhost: POST refused,
+GET works, keys prefixed.
 
 **Farm creator and modules (Juani, 18 Dec 2026)**
 Farm One is a simpler app for many farms. A wizard creates a farm: drop the

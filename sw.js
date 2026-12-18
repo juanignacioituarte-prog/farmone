@@ -1,7 +1,11 @@
-const CACHE_NAME = 'wn-farm-v1.1.125';
+// Farm One 2.0: own cache names. /farmone/ and /wainono/ share one origin, so
+// they share cache storage; only ever delete our own 'farmone-' caches.
+const CACHE_PREFIX = 'farmone-';
+const CACHE_NAME = CACHE_PREFIX + 'v2.0.0';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
+    './farmone-guard.js',
     './icon-512.png',
     'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
     'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
@@ -24,7 +28,7 @@ self.addEventListener('activate', event => {
     event.waitUntil(
         caches.keys().then(keys => {
             return Promise.all(
-                keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))
+                keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map(key => caches.delete(key))
             );
         })
     );
