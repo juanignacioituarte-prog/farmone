@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script src="farmone-guard.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>Farm One - irrigation map</title>
+<script src="firebase-config.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/@turf/turf@7.1.0/turf.min.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; color: #2c3e50; }
+  body { display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #2471a3; color: #fff; flex-wrap: wrap; }
+  .bar b { font-size: 15px; }
+  button { padding: 8px 12px; font-size: 13px; border-radius: 7px; border: 1px solid #ccc; background: #fff; color: #2c3e50; font-weight: bold; cursor: pointer; }
+  button.go { background: #27ae60; border-color: #27ae60; color: #fff; }
+  button.on { background: #2c3e50; border-color: #2c3e50; color: #fff; }
+  button.red { color: #c0392b; border-color: #e6b0aa; }
+  button:disabled { opacity: .45; cursor: default; }
+  .tools { display: flex; gap: 6px; padding: 8px 10px; background: #f4f6f7; border-bottom: 1px solid #ddd; flex-wrap: wrap; align-items: center; }
+  .tools .sep { flex: 1; }
+  .help { font-size: 12px; color: #566573; padding: 6px 10px; background: #fff; border-bottom: 1px solid #eee; min-height: 16px; }
+  #map { flex: 1; }
+  .sum { font-size: 12px; padding: 6px 10px 22px; background: #fff; border-top: 1px solid #ddd; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .key { display: inline-flex; align-items: center; gap: 4px; }
+  .key i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .pdk-lab { background: rgba(255,255,255,.85); border: none; box-shadow: none; padding: 1px 4px; font-size: 10px; font-weight: bold; color: #2c3e50; }
+  .pdk-lab:before { display: none; }
+  select { padding: 7px; font-size: 13px; border-radius: 7px; border: 1px solid #ccc; }
+  .msg { font-weight: bold; }
+  .warn { color: #c0392b; }
+  .ok { color: #1e8449; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button onclick="history.length > 1 ? history.back() : (location.href = 'index.html')">&larr; Back</button>
+  <b id="title">💧 Irrigation map</b>
+  <span id="who" style="font-size:12px; opacity:.9">Starting...</span>
+</div>
+<div class="tools">
+  <button id="t-pdk" class="on">Paddock %</button>
+  <button id="t-draw">Draw irrigation</button>
+  <span id="draw-tools" style="display:none; gap:6px; flex-wrap:wrap; align-items:center;">
+    <button id="b-pivot">+ Pivot circle</button>
+    <button id="b-area">+ Area</button>
+    <button id="b-finish" class="go" style="display:none">Finish area</button>
+    <button id="b-cancel" style="display:none">Cancel</button>
+    <span id="sel-tools" style="display:none; gap:6px; align-items:center;">
+      <select id="sel-kind"><option value="pivot">Pivot</option><option value="roto">Roto rainer</option><option value="other">Other irrigation</option></select>
+      <button id="b-delete" class="red">Delete</button>
+    </span>
+  </span>
+  <span class="sep"></span>
+  <button id="b-save" class="go" disabled>Save</button>
+</div>
+<div class="help" id="help"></div>
+<div id="map"></div>
+<div class="sum">
+  <span class="key"><i style="background:#2e86de"></i>Irrigated</span>
+  <span class="key"><i style="background:#f39c12"></i>Part</span>
+  <span class="key"><i style="background:#c0392b"></i>Dryland</span>
+  <span class="key"><i style="background:#fff; border:2px dashed #00bcd4"></i>Irrigation drawn</span>
+  <span id="sum"></span>
+  <span id="msg" class="msg"></span>
+</div>
+
+<script type="module">
+/* Farm One 2.0 - irrigation map (Juani, 18 Dec 2026).
+ * Draw where the water goes (pivot circles and areas: pivot, roto rainer,
+ * other) over the paddocks. Each paddock's irrigated % is the share of its
+ * area inside the drawn irrigation (all shapes joined first, so overlaps are
+ * not counted twice). A paddock's % can be set by hand instead (override).
+ * Saved as farms/<farm>/settings/irrigation:
+ *   shapes    [{id, kind, name, center {lat,lng}, radiusM} | {id, kind, name, vertices [{lat,lng}]}]
+ *   overrides {paddock name: 0..100}   (set by hand, wins over the map)
+ *   pct       {paddock name lower case: 0..100}  <- what GR and the app read
+ *   updatedAt, updatedBy
+ * Who: anyone on the farm can look; workers and up can save (Firestore rules).
+ */
+const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
+const [{ initializeApp }, A, F] = await Promise.all([
+  import(SDK + 'firebase-app.js'), import(SDK + 'firebase-auth.js'), import(SDK + 'firebase-firestore.js'),
+]);
+const SUPERUSERS = ['juanignacioituarte@gmail.com'];   // must match firestore.rules
+/* Wainono's paper map (18 Dec 2026): the paddocks shown red (dryland). Used as
+ * hand-set 0% the first time Wainono's irrigation map is opened, before any
+ * irrigation is drawn. */
+const START_DRY = {
+  wainono: ['C1', 'WOOLSHED', 'T19', 'U1', 'U2', 'L9', 'Q1', 'Q2', 'Q3', 'Q4', 'K6', 'Council 1', 'Council 2',
+    'Council 3', 'Council 4', 'Council 5', 'Council 6', 'Dobbs Kale', 'H1', 'H2', 'H3', 'L8', 'L8A', '34 Dry'],
+};
+
+const cfg = Object.assign({}, window.FARMONE_FIREBASE_CONFIG);
+if (/\.(web\.app|firebaseapp\.com)$/.test(location.hostname)) cfg.authDomain = location.hostname;
+const app = initializeApp(cfg);
+const auth = A.getAuth(app);
+const db = F.getFirestore(app);
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /[?&]emulator=1/.test(location.search)) {
+  A.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  F.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const low = (s) => String(s == null ? '' : s).trim().toLowerCase();
+const FARM = (new URLSearchParams(location.search).get('farm') || localStorage.getItem('current_farm') || '').trim();
+const say = (t, cls) => { $('msg').className = 'msg ' + (cls || ''); $('msg').textContent = t; };
+const help = (t) => { $('help').textContent = t; };
+
+let paddocks = [];        // {id, name, areaHa, feature}
+let shapes = [];          // see the note at the top
+let overrides = {};       // name -> 0..100
+let mapPct = {};          // name -> 0..100 from the drawn irrigation
+let dirty = false;
+let tab = 'pdk';          // 'pdk' | 'draw'
+let mode = null;          // null | 'pivot' | 'area'
+let draft = [];           // points while drawing
+let selected = null;      // shape id
+
+const map = L.map('map', { zoomControl: true });
+L.tileLayer('https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', { maxZoom: 20 }).addTo(map);
+const pdkLayer = L.layerGroup().addTo(map);
+const shapeLayer = L.layerGroup().addTo(map);
+const editLayer = L.layerGroup().addTo(map);
+
+// ---------- geometry ----------
+const shapeFeature = (s) => s.radiusM
+  ? turf.circle([s.center.lng, s.center.lat], s.radiusM, { units: 'meters', steps: 96 })
+  : turf.polygon([[...s.vertices, s.vertices[0]].map((p) => [p.lng, p.lat])]);
+
+function computeMapPct() {
+  mapPct = {};
+  const feats = shapes.filter((s) => s.radiusM || (s.vertices && s.vertices.length >= 3)).map(shapeFeature);
+  let water = null;
+  try {
+    water = feats.length === 0 ? null : feats.length === 1 ? feats[0] : turf.union(turf.featureCollection(feats));
+  } catch (e) { console.warn('union failed, shapes counted one by one', e); }
+  paddocks.forEach((p) => {
+    const total = turf.area(p.feature);
+    if (!total || !feats.length) { mapPct[p.name] = 0; return; }
+    let wet = 0;
+    const parts = water ? [water] : feats;
+    parts.forEach((w) => {
+      try { const x = turf.intersect(turf.featureCollection([p.feature, w])); if (x) wet += turf.area(x); } catch (e) {}
+    });
+    let pct = Math.round(Math.min(1, wet / total) * 100);
+    if (pct >= 98) pct = 100;   // a boundary a few metres off the circle is still fully irrigated
+    if (pct <= 2) pct = 0;
+    mapPct[p.name] = pct;
+  });
+}
+const pctOf = (name) => (overrides[name] != null ? overrides[name] : (shapes.length ? (mapPct[name] || 0) : 100));
+const colour = (pct) => (pct >= 100 ? '#2e86de' : pct <= 0 ? '#c0392b' : '#f39c12');
+
+// ---------- drawing the map ----------
+function drawPaddocks() {
+  pdkLayer.clearLayers();
+  paddocks.forEach((p) => {
+    const pct = pctOf(p.name);
+    const lay = L.geoJSON(p.feature, {
+      interactive: tab === 'pdk',
+      style: { color: '#fff', weight: 1, fillColor: colour(pct), fillOpacity: tab === 'pdk' ? 0.5 : 0.25 },
+    });
+    lay.bindTooltip(`${esc(p.name)} ${pct}%${overrides[p.name] != null ? ' ✎' : ''}`, { permanent: true, direction: 'center', className: 'pdk-lab' });
+    if (tab === 'pdk') lay.on('click', (e) => { L.DomEvent.stopPropagation(e); paddockPopup(p, e.latlng); });
+    lay.addTo(pdkLayer);
+  });
+  const show = map.getZoom() >= 15;
+  pdkLayer.eachLayer((l) => l.eachLayer((x) => { const t = x.getTooltip && x.getTooltip(); if (t) show ? x.openTooltip() : x.closeTooltip(); }));
+  summary();
+}
+map.on('zoomend', () => drawPaddocks());
+
+function drawShapes() {
+  shapeLayer.clearLayers(); editLayer.clearLayers();
+  const edit = tab === 'draw' && !mode;
+  shapes.forEach((s) => {
+    const on = s.id === selected;
+    const style = { color: on ? '#ffeb3b' : '#00bcd4', weight: on ? 4 : 3, dashArray: on ? null : '8 6', fillColor: '#00bcd4',
+      fillOpacity: tab === 'draw' ? 0.2 : 0.05, interactive: edit, bubblingMouseEvents: false };
+    const lay = s.radiusM ? L.circle([s.center.lat, s.center.lng], Object.assign({ radius: s.radiusM }, style))
+      : L.polygon(s.vertices.map((p) => [p.lat, p.lng]), style);
+    if (edit) lay.on('click', () => { selected = s.id; refresh(); });
+    lay.addTo(shapeLayer);
+    if (on && edit) handles(s);
+  });
+  // the shape being drawn
+  if (mode === 'area' && draft.length) {
+    L.polyline(draft, { color: '#ffeb3b', weight: 3 }).addTo(editLayer);
+    draft.forEach((p) => L.circleMarker(p, { radius: 5, color: '#ffeb3b', fillOpacity: 1, interactive: false }).addTo(editLayer));
+  }
+  if (mode === 'pivot' && draft.length) L.circleMarker(draft[0], { radius: 6, color: '#ffeb3b', fillOpacity: 1, interactive: false }).addTo(editLayer);
+}
+
+const handleIcon = L.divIcon({ className: '', html: '<div style="width:18px;height:18px;border-radius:50%;background:#ffeb3b;border:2px solid #2c3e50;margin:-9px 0 0 -9px"></div>' });
+function handles(s) {
+  if (s.radiusM) {
+    const c = L.marker([s.center.lat, s.center.lng], { draggable: true, icon: handleIcon }).addTo(editLayer);
+    const edgePos = () => { const ll = L.latLng(s.center.lat, s.center.lng); return L.latLng(ll.lat, ll.lng + s.radiusM / (111320 * Math.cos(ll.lat * Math.PI / 180))); };
+    const e = L.marker(edgePos(), { draggable: true, icon: handleIcon }).addTo(editLayer);
+    c.on('dragend', () => { const p = c.getLatLng(); s.center = { lat: p.lat, lng: p.lng }; changed(); });
+    e.on('dragend', () => { s.radiusM = Math.round(map.distance([s.center.lat, s.center.lng], e.getLatLng())); changed(); });
+  } else {
+    s.vertices.forEach((v, i) => {
+      const m = L.marker([v.lat, v.lng], { draggable: true, icon: handleIcon }).addTo(editLayer);
+      m.on('dragend', () => { const p = m.getLatLng(); s.vertices[i] = { lat: p.lat, lng: p.lng }; changed(); });
+    });
+  }
+}
+
+function paddockPopup(p, at) {
+  const auto = shapes.length ? (mapPct[p.name] || 0) : 100;
+  const own = overrides[p.name];
+  const html = `<div style="font-weight:bold; margin-bottom:4px">${esc(p.name)} · ${p.areaHa.toFixed(2)} ha</div>
+    <div style="font-size:12px">From the irrigation drawn: <b>${auto}%</b></div>
+    <div style="font-size:12px; margin:6px 0 4px">Set by hand:</div>
+    <div style="display:flex; gap:4px; flex-wrap:wrap">
+      ${[0, 25, 50, 75, 100].map((v) => `<button data-v="${v}" style="padding:5px 8px${own === v ? ';background:#2c3e50;color:#fff' : ''}">${v}%</button>`).join('')}
+    </div>
+    <div style="display:flex; gap:4px; margin-top:6px; align-items:center">
+      <input id="ov" type="number" min="0" max="100" value="${own != null ? own : ''}" placeholder="%" style="width:60px; padding:5px">
+      <button data-v="ov" style="padding:5px 8px">Set</button>
+      ${own != null ? '<button data-v="clear" style="padding:5px 8px">Use the map</button>' : ''}
+    </div>`;
+  const pop = L.popup().setLatLng(at).setContent(html).openOn(map);
+  pop.getElement().querySelectorAll('button[data-v]').forEach((b) => b.onclick = () => {
+    const v = b.dataset.v;
+    if (v === 'clear') delete overrides[p.name];
+    else {
+      const n = v === 'ov' ? Number(pop.getElement().querySelector('#ov').value) : Number(v);
+      if (!isFinite(n) || n < 0 || n > 100) return;
+      overrides[p.name] = Math.round(n);
+    }
+    map.closePopup(); dirty = true; refresh();
+  });
+}
+
+function summary() {
+  let irr = 0, dry = 0, part = 0, nPart = 0;
+  paddocks.forEach((p) => {
+    const f = pctOf(p.name) / 100;
+    irr += p.areaHa * f; dry += p.areaHa * (1 - f);
+    if (f > 0 && f < 1) { nPart++; part += p.areaHa; }
+  });
+  $('sum').innerHTML = `Irrigated <b>${irr.toFixed(1)} ha</b> · dryland <b>${dry.toFixed(1)} ha</b> · ${nPart} part-irrigated paddock${nPart === 1 ? '' : 's'}`;
+}
+
+function refresh() {
+  $('t-pdk').classList.toggle('on', tab === 'pdk');
+  $('t-draw').classList.toggle('on', tab === 'draw');
+  $('draw-tools').style.display = tab === 'draw' ? 'inline-flex' : 'none';
+  $('b-pivot').classList.toggle('on', mode === 'pivot');
+  $('b-area').classList.toggle('on', mode === 'area');
+  $('b-finish').style.display = mode === 'area' ? '' : 'none';
+  $('b-finish').disabled = draft.length < 3;
+  $('b-cancel').style.display = mode ? '' : 'none';
+  const sel = shapes.find((s) => s.id === selected);
+  $('sel-tools').style.display = sel && !mode ? 'inline-flex' : 'none';
+  if (sel) $('sel-kind').value = sel.kind || 'pivot';
+  $('b-save').disabled = !dirty;
+  if (tab === 'pdk') help(shapes.length ? 'Tap a paddock to see its irrigated %, or set it by hand.' : 'No irrigation drawn yet: every paddock counts as irrigated, unless set by hand. Use "Draw irrigation" to draw the pivots and areas.');
+  else if (mode === 'pivot') help(draft.length ? 'Now tap the edge of the circle.' : 'Tap the centre of the pivot.');
+  else if (mode === 'area') help(`Tap the corners of the irrigated area (${draft.length} so far), then "Finish area".`);
+  else help(sel ? 'Drag the yellow dots to move or resize it. Change its type, or delete it.' : 'Add a pivot circle or an area. Tap a drawn shape to change it.');
+  drawShapes();
+  drawPaddocks();
+}
+function changed() { computeMapPct(); dirty = true; refresh(); }
+
+// ---------- tools ----------
+const newId = () => 'S' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+$('t-pdk').onclick = () => { tab = 'pdk'; mode = null; draft = []; selected = null; refresh(); };
+$('t-draw').onclick = () => { tab = 'draw'; refresh(); };
+$('b-pivot').onclick = () => { mode = mode === 'pivot' ? null : 'pivot'; draft = []; selected = null; refresh(); };
+$('b-area').onclick = () => { mode = mode === 'area' ? null : 'area'; draft = []; selected = null; refresh(); };
+$('b-cancel').onclick = () => { mode = null; draft = []; refresh(); };
+$('b-finish').onclick = () => {
+  if (draft.length < 3) return;
+  const s = { id: newId(), kind: 'roto', name: '', vertices: draft.map((p) => ({ lat: p.lat, lng: p.lng })) };
+  shapes.push(s); selected = s.id; mode = null; draft = []; changed();
+};
+$('b-delete').onclick = () => {
+  if (!confirm('Delete this irrigation shape?')) return;
+  shapes = shapes.filter((s) => s.id !== selected); selected = null; changed();
+};
+$('sel-kind').onchange = () => { const s = shapes.find((x) => x.id === selected); if (s) { s.kind = $('sel-kind').value; dirty = true; refresh(); } };
+map.on('click', (e) => {
+  if (tab !== 'draw') return;
+  if (mode === 'pivot') {
+    if (!draft.length) { draft = [e.latlng]; refresh(); return; }
+    const c = draft[0];
+    const s = { id: newId(), kind: 'pivot', name: '', center: { lat: c.lat, lng: c.lng }, radiusM: Math.round(map.distance(c, e.latlng)) };
+    if (s.radiusM < 20) return;
+    shapes.push(s); selected = s.id; mode = null; draft = []; changed();
+  } else if (mode === 'area') { draft.push(e.latlng); refresh(); }
+  else if (selected) { selected = null; refresh(); }
+});
+
+$('b-save').onclick = async () => {
+  $('b-save').disabled = true; say('Saving...');
+  const pct = {};
+  paddocks.forEach((p) => { pct[low(p.name)] = pctOf(p.name); });
+  try {
+    await F.setDoc(F.doc(db, `farms/${FARM}/settings/irrigation`), {
+      shapes: shapes.map((s) => JSON.parse(JSON.stringify(s))), overrides, pct,
+      updatedAt: F.serverTimestamp(), updatedBy: (auth.currentUser && auth.currentUser.email) || '',
+    });
+    dirty = false; say('✓ Saved. GR and the growth figures use it from the next time the app opens.', 'ok');
+  } catch (e) {
+    console.error(e);
+    say(e.code === 'permission-denied' ? 'Not saved: your role on this farm cannot save.' : 'Not saved: ' + (e.code || e.message), 'warn');
+  }
+  refresh();
+};
+window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+// ---------- start ----------
+A.onAuthStateChanged(auth, async (user) => {
+  if (!user) { $('who').innerHTML = 'Not signed in. <a style="color:#fff" href="index.html">Open the app</a> and sign in first.'; return; }
+  if (!FARM) { $('who').innerHTML = 'No farm chosen. <a style="color:#fff" href="index.html">Open the app</a> and pick a farm.'; return; }
+  const email = (user.email || '').toLowerCase();
+  const isSuper = user.emailVerified && SUPERUSERS.includes(email);
+  try {
+    let role = isSuper ? 'superuser' : '';
+    if (!isSuper) { const m = await F.getDoc(F.doc(db, `farms/${FARM}/members/${user.uid}`)); role = m.exists() ? m.data().role : ''; }
+    if (!role) { $('who').textContent = `Signed in as ${email}, not a member of this farm.`; return; }
+    const fd = await F.getDoc(F.doc(db, 'farms', FARM));
+    $('title').textContent = '💧 Irrigation map: ' + ((fd.exists() && fd.data().name) || FARM);
+    $('who').textContent = `${email} (${role})`;
+    const snap = await F.getDocs(F.collection(db, `farms/${FARM}/paddocks`));
+    paddocks = snap.docs.map((d) => {
+      const p = d.data();
+      let coordinates = [];
+      try { coordinates = JSON.parse(p.geometryJson || '[]'); } catch (e) {}
+      return { id: d.id, name: p.name, areaHa: Number(p.areaHa) || 0,
+        feature: { type: 'Feature', properties: { name: p.name }, geometry: { type: p.geometryType || 'MultiPolygon', coordinates } } };
+    }).filter((p) => p.feature.geometry.coordinates.length);
+    const ir = await F.getDoc(F.doc(db, `farms/${FARM}/settings/irrigation`));
+    if (ir.exists()) {
+      shapes = ir.data().shapes || [];
+      overrides = ir.data().overrides || {};
+    } else if (START_DRY[FARM]) {
+      const want = new Set(START_DRY[FARM].map(low));
+      paddocks.forEach((p) => { if (want.has(low(p.name))) overrides[p.name] = 0; });
+      dirty = true;
+      say('Started from the farm map: its dryland paddocks are set to 0%. Check, then Save.');
+    }
+  } catch (e) {
+    console.error(e);
+    $('who').textContent = 'Could not open the farm: ' + (e.code || e.message);
+    return;
+  }
+  if (!paddocks.length) { help('This farm has no paddocks yet. Add them in Farm setup first.'); return; }
+  const b = L.geoJSON({ type: 'FeatureCollection', features: paddocks.map((p) => p.feature) }).getBounds();
+  if (b.isValid()) map.fitBounds(b, { padding: [10, 10] });
+  computeMapPct();
+  refresh();
+  window.FarmOneIrrigation = { get shapes() { return shapes; }, get mapPct() { return mapPct; }, pctOf, map, db, F, auth };   // for tests
+});
+</script>
+</body>
+</html>

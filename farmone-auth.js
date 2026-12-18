@@ -47,6 +47,13 @@ if (useEmulator) {
 }
 
 const FarmOne = window.FarmOne = {
+    // Irrigated share 0..1 of a paddock from the irrigation map, or null.
+    irrFrac(name) {
+        const p = FarmOne.irrigation;
+        if (!p) return null;
+        const v = p[String(name == null ? '' : name).trim().toLowerCase()];
+        return v == null ? 1 : Math.max(0, Math.min(100, Number(v) || 0)) / 100;
+    },
     auth, db, F, user: null, farm: null, farms: [], isSuper: false,
     signIn, signOut, switchFarm, createFarm, moduleOn: (key) => !!FarmOne.farm && moduleOn(FarmOne.farm, key),
 };
@@ -579,6 +586,15 @@ async function enter(farm) {
     try { const d = await F.getDoc(F.doc(db, 'farms', farm.id)); farmDoc = d.exists() ? d.data() : {}; } catch (e) {}
     farm.liveSheets = farmDoc.liveSheets === true;
     farm.modules = farmDoc.modules || {};
+    // Irrigated share of each paddock, from the irrigation map (irrigation.html):
+    // farms/<farm>/settings/irrigation.pct {paddock name lower case: 0..100}.
+    // null when the farm has no irrigation map yet (GR then uses its old
+    // per-phone irrigated / dryland taps).
+    FarmOne.irrigation = null;
+    try {
+        const ir = await F.getDoc(F.doc(db, `farms/${farm.id}/settings/irrigation`));
+        if (ir.exists() && ir.data().pct) FarmOne.irrigation = ir.data().pct;
+    } catch (e) { console.warn('Farm One: irrigation map not read', e); }
     installDataRouter(farm.id, farm.liveSheets);
     applyModules(farm);
     const u = FarmOne.user;

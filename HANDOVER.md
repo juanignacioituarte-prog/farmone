@@ -39,6 +39,20 @@ them.
    * feed_settings -> settings/feed (merge) + herds into settings/herds.
    * any other type -> "saving X is not built yet" (fert, out, units,
      paddock edits, herd log, walk order... still to do).
+   IRRIGATION MAP (18 Dec 2026, irrigation.html, menu "💧 Irrigation map"):
+   draw pivot circles and areas (pivot / roto rainer / other) over the
+   paddocks; each paddock's irrigated % = share of its area inside the drawn
+   shapes (turf 7.1: shapes unioned, then intersected; >=98 -> 100, <=2 -> 0).
+   A % can be set by hand per paddock (overrides). Saved to
+   farms/<f>/settings/irrigation {shapes, overrides, pct {name lower: 0..100},
+   updatedAt, updatedBy}; workers+ save. No shapes = 100% unless set by hand.
+   Wainono's first open pre-sets the 24 red (dryland) paddocks of the paper
+   map to 0% (START_DRY in irrigation.html) - Juani still has to draw the
+   pivots/roto areas and Save. farmone-auth.js loads pct at enter() as
+   FarmOne.irrigation / FarmOne.irrFrac(name); gr.html (in the app's iframe)
+   and the app's growth copy (grIrrFrac) mix the irrigated and dryland runs by
+   that share, per paddock and in the calibration. With no map saved they fall
+   back to gr.html's old per-phone taps (gr_irrigation_class).
    The tag turns blue: "farmwalks and breaks SAVE". Wainono (liveSheets)
    keeps the orange "WAINONO COPY, NOT SAVED" and the guard refuses.
    Emulator test: worker saves all three; viewer gets "your role on this

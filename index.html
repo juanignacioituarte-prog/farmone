@@ -1739,6 +1739,7 @@
                 <span style="font-size: 9px; color: #bdc3c7; font-weight: normal; margin-left: -2px; cursor: pointer; user-select: none;" onclick="toggleSettingsMenu()">v1.1.111</span>
                 <div id="settings-menu" class="dropdown-menu">
                     <div class="dropdown-item" onclick="toggleSettingsMenu(); FarmOne.switchFarm();" style="font-weight: bold;">🏠 <span id="menu-farm-name">Farm</span> <span style="font-weight:normal; color:#7f8c8d;">(switch farm)</span></div>
+                    <div class="dropdown-item" id="menu-item-irrigation" style="display:none;" onclick="toggleSettingsMenu(); location.href = 'irrigation.html?farm=' + encodeURIComponent(FarmOne.farm.id);">💧 Irrigation map</div>
                     <div class="dropdown-item" id="menu-item-setup" style="display:none;" onclick="toggleSettingsMenu(); location.href = 'wizard.html?farm=' + encodeURIComponent(FarmOne.farm.id);">⚙️ Farm setup</div>
                     <div class="dropdown-item" id="menu-item-admin" style="display:none;" onclick="switchDashboardMode('admin'); toggleSettingsMenu();">Invite Users</div>
                     <div class="dropdown-item" onclick="switchDashboardMode('health_safety'); toggleSettingsMenu();" style="font-weight: bold; color: #e74c3c;">Health & Safety</div>
@@ -3190,9 +3191,13 @@
             const taw = GR_MODEL.FC_MM - GR_MODEL.WILT_MM, rw = GR_MODEL.STRESS_P * taw, dep = GR_MODEL.FC_MM - sw;
             return dep <= rw ? 1 : grClamp((taw - dep) / (taw - rw), 0, 1);
         }
-        function grIrrClass(name) {
-            try { return (JSON.parse(localStorage.getItem('gr_irrigation_class') || '{}') || {})[normName(name)] === 'dry' ? 'dry' : 'irr'; }
-            catch (e) { return 'irr'; }
+        // Irrigated share 0..1: from the farm's irrigation map (irrigation.html,
+        // Farm One 2.0), else gr.html's per-phone irrigated / dryland taps.
+        function grIrrFrac(name) {
+            const f = window.FarmOne && FarmOne.irrFrac ? FarmOne.irrFrac(name) : null;
+            if (f != null) return f;
+            try { return (JSON.parse(localStorage.getItem('gr_irrigation_class') || '{}') || {})[normName(name)] === 'dry' ? 0 : 1; }
+            catch (e) { return 1; }
         }
 
         async function grFetchJson(url, ms) {
@@ -3292,7 +3297,10 @@
                 (GR.histWalks[k] || []).forEach(e => { seen[grIso(e.dateObj)] = e; });
                 ((FARMWALK_HISTORY[k] && FARMWALK_HISTORY[k].entries) || []).forEach(e => { if (e.dateObj && e.cover > 0) seen[grIso(e.dateObj)] = e; });
                 const list = Object.keys(seen).sort().map(x => seen[x]);
-                const pk = pot[grIrrClass(k)];
+                // a part-irrigated paddock predicts the two runs mixed by its irrigated share
+                const fk = grIrrFrac(k);
+                let pk = fk >= 1 ? pot.irr : fk <= 0 ? pot.dry : null;
+                if (!pk) { pk = {}; Object.keys(pot.irr).forEach(iso => { if (pot.dry[iso] != null) pk[iso] = fk * pot.irr[iso] + (1 - fk) * pot.dry[iso]; }); }
                 for (let i = 1; i < list.length; i++) {
                     const a = list[i - 1], b = list[i];
                     const n = Math.round((grDayOf(b.dateObj) - grDayOf(a.dateObj)) / GR_DAY);
@@ -3317,7 +3325,8 @@
             let aIrr = 0, aDry = 0;
             Object.keys(areaLookup || {}).forEach(n => {
                 if (excludedPaddocks.get(normName(n))) return;
-                if (grIrrClass(n) === 'dry') aDry += areaLookup[n] || 0; else aIrr += areaLookup[n] || 0;
+                const f = grIrrFrac(n), a = areaLookup[n] || 0;
+                aIrr += a * f; aDry += a * (1 - f);
             });
             const fIrr = (aIrr + aDry) > 0 ? aIrr / (aIrr + aDry) : 1;
             GR.dailyRaw = new Map();
@@ -16750,6 +16759,9 @@ Cancel = pick another date.`);
             // Farm setup (wizard.html): superuser, or an admin of this farm.
             const setupMenu = document.getElementById('menu-item-setup');
             if (setupMenu) setupMenu.style.display = (info.isSuper || info.farm.role === 'admin') ? 'block' : 'none';
+            // Irrigation map: everyone on the farm can look; workers and up can save.
+            const irrMenu = document.getElementById('menu-item-irrigation');
+            if (irrMenu) irrMenu.style.display = 'block';
             if (info.isSuper) {
                 const adminMenu = document.getElementById('menu-item-admin');
                 if (adminMenu) adminMenu.style.display = 'block';

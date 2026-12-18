@@ -173,14 +173,15 @@
       Paddock differences come from NDVI, so a paddock with no recent clear satellite
       image sits on the farm average.</p>
 
-    <p class="hint">Nobody has told this page which paddocks are under a pivot, so
+    <p class="hint" id="irr-hint">Nobody has told this page which paddocks are under a pivot, so
       every paddock starts as <b>irrigated</b>. Tap a paddock on the map, or a row in the
       table below, to switch it to dryland.</p>
     <div class="filters">
       <span id="irr-summary" style="font-size:11px; color:var(--ink3);">–</span>
       <span class="sep"></span>
-      <button class="btn" onclick="setAllClass('irr')">All irrigated</button>
-      <button class="btn" onclick="setAllClass('dry')">All dryland</button>
+      <button class="btn irr-all" onclick="setAllClass('irr')">All irrigated</button>
+      <button class="btn irr-all" onclick="setAllClass('dry')">All dryland</button>
+      <button class="btn" id="btn-irr-map" style="display:none" onclick="openIrrigationMap()">💧 Irrigation map</button>
     </div>
 
     <div id="map"></div>
@@ -339,6 +340,29 @@ function saveIrrClass(){
   try { localStorage.setItem(IRR_KEY, JSON.stringify(IRR_CLASS)); } catch(e){}
 }
 function classFor(name){ return IRR_CLASS[normName(name)] === 'dry' ? 'dry' : 'irr'; }
+/* Farm One 2.0 (18 Dec 2026): inside the app, the farm's irrigation map
+ * (irrigation.html) gives each paddock an irrigated share, and a paddock can be
+ * part irrigated. Its growth is that share of the irrigated run plus the rest
+ * of the dryland run. Without the map (no Farm One, or no map saved yet) the
+ * per-phone irrigated / dryland taps above are used, as before.            */
+function foIrr(){
+  try { const fo = window.parent && window.parent !== window && window.parent.FarmOne; return fo && fo.irrigation ? fo : null; }
+  catch(e){ return null; }
+}
+const FO_IRR = foIrr();
+function irrFrac(name){
+  if (FO_IRR) { const f = FO_IRR.irrFrac(name); if (f != null) return f; }
+  return classFor(name) === 'dry' ? 0 : 1;
+}
+const classOf = f => f >= 1 ? 'irr' : f <= 0 ? 'dry' : 'part';
+function openIrrigationMap(){
+  try { window.top.location.href = 'irrigation.html?farm=' + encodeURIComponent(window.parent.FarmOne.farm.id); } catch(e){}
+}
+function waterLabel(p, short){
+  if (p.irrClass === 'part') return `💧 ${p.irrPct}%`;
+  return p.irrClass === 'dry' ? (short ? '🌾 Dry' : '🌾 Dryland') : (short ? '💧 Irr' : '💧 Irrigated');
+}
+const waterClick = name => FO_IRR ? 'openIrrigationMap()' : `toggleClass('${escAttr(name)}')`;
 function setClass(name, cls){
   const k = normName(name);
   if (cls === 'dry') IRR_CLASS[k] = 'dry'; else delete IRR_CLASS[k];   // 'irr' is the default, so don't store it
@@ -349,16 +373,17 @@ function setClass(name, cls){
  * for farm-wide averages. Recomputed on every toggle rather than cached,
  * because it is one pass over a few hundred paddocks at most. */
 function classAreaFractions(){
-  let areaIrr = 0, areaDry = 0, nIrr = 0, nDry = 0;
+  let areaIrr = 0, areaDry = 0, nIrr = 0, nDry = 0, nPart = 0;
   Object.keys(AREAS).forEach(name => {
     if (EXCLUDED.get(normName(name))) return;
-    const a = AREAS[name] || 0;
-    if (classFor(name) === 'dry'){ areaDry += a; nDry++; } else { areaIrr += a; nIrr++; }
+    const a = AREAS[name] || 0, f = irrFrac(name);
+    areaIrr += a * f; areaDry += a * (1 - f);
+    if (f >= 1) nIrr++; else if (f <= 0) nDry++; else nPart++;
   });
   const total = areaIrr + areaDry;
   return total > 0
-    ? { irr: areaIrr/total, dry: areaDry/total, areaIrr, areaDry, nIrr, nDry, total }
-    : { irr: 1, dry: 0, areaIrr:0, areaDry:0, nIrr:0, nDry:0, total:0 };
+    ? { irr: areaIrr/total, dry: areaDry/total, areaIrr, areaDry, nIrr, nDry, nPart, total }
+    : { irr: 1, dry: 0, areaIrr:0, areaDry:0, nIrr:0, nDry:0, nPart:0, total:0 };
 }
 
 /* ---- small helpers ------------------------------------------------------- */
@@ -588,7 +613,10 @@ function computeCalibration(nfFn){
     const list = Object.keys(seen).sort().map(k => seen[k]);
 
     const nf = nfFn(pdk);
-    const pot = potByDate[classFor(pdk)];
+    // a part-irrigated paddock predicts the two runs mixed by its share
+    const fk = irrFrac(pdk);
+    let pot = fk >= 1 ? potByDate.irr : fk <= 0 ? potByDate.dry : null;
+    if (!pot){ pot = {}; Object.keys(potByDate.irr).forEach(k => { if (potByDate.dry[k] != null) pot[k] = fk*potByDate.irr[k] + (1-fk)*potByDate.dry[k]; }); }
     for (let i = 1; i < list.length; i++){
       const a = list[i-1], b = list[i];
       const days = Math.round((b.date - a.date) / DAY);
@@ -933,11 +961,12 @@ function buildPaddocks(){
     const nf  = activeNf(name);
     const e   = NDVI[normName(name)];
     const out = EXCLUDED.get(normName(name));
-    const irrClass = classFor(name);
-    const growth = (irrClass === 'dry' ? baseDry : baseIrr) * nf;
+    const fIrr = irrFrac(name);
+    const irrClass = classOf(fIrr), irrPct = Math.round(fIrr * 100);
+    const growth = (fIrr * baseIrr + (1 - fIrr) * baseDry) * nf;
     const area = AREAS[name] || 0;
     return { name, growth, ndvi: e ? e.ndvi : null, ndviDate: e ? e.date : null,
-             nf, area, total: growth * area, isOut: !!out, outReason: out || '', irrClass };
+             nf, area, total: growth * area, isOut: !!out, outReason: out || '', irrClass, irrPct };
   }).sort((a,b) => b.growth - a.growth);
 }
 
@@ -1256,7 +1285,7 @@ function drawMap(geo){
       layer.on('click', () => {
         const p = PADDOCKS.find(x => normName(x.name) === normName(name));
         if (!p){ layer.bindPopup(`<b>${name}</b><br>no data`).openPopup(); return; }
-        const water = p.irrClass === 'dry' ? '🌾 Dryland' : '💧 Irrigated';
+        const water = waterLabel(p) + (FO_IRR ? ' — open the irrigation map' : ' — tap to change');
         layer.bindPopup(
           `<div style="font-weight:700;margin-bottom:4px">${p.name}</div>` +
           (p.isOut ? `<div style="color:#c0392b">OUT — ${p.outReason}</div>` : '') +
@@ -1267,7 +1296,7 @@ function drawMap(geo){
           `${Math.round(p.total)} kgDM/day</div>` +
           `<button style="margin-top:7px;padding:5px 10px;font-size:11px;border-radius:6px;` +
           `border:1px solid #ccc;background:#fff;cursor:pointer;" ` +
-          `onclick="toggleClass('${escAttr(p.name)}')">${water} — tap to change</button>`
+          `onclick="${waterClick(p.name)}">${water}</button>`
         ).openPopup();
       });
       layer.bindTooltip(name, { permanent:false, direction:'center', className:'pdk-tip' });
@@ -1537,8 +1566,8 @@ function render(){
     `<span>Model</span> max ${MODEL.MAX_GROWTH} kgDM/ha/day · GDD base ${MODEL.T_BASE}°C, optimum ${MODEL.GDD_OPT} ` +
     `· NDVI exponent k=${MODEL.NDVI_K} · rain scale ${MODEL.RAIN_SCALE}` +
     `<br><span>Irrigation</span> ${frac.nIrr} paddock${frac.nIrr===1?'':'s'} irrigated ` +
-    `(${frac.areaIrr.toFixed(0)} ha) · ${frac.nDry} dryland (${frac.areaDry.toFixed(0)} ha) — ` +
-    `set per paddock in the map or the table below` +
+    `· ${frac.nDry} dryland · ${frac.nPart||0} part (irrigated ${frac.areaIrr.toFixed(0)} ha, dryland ${frac.areaDry.toFixed(0)} ha) — ` +
+    (FO_IRR ? `from the farm's irrigation map` : `set per paddock in the map or the table below`) +
     `<br><span>Rainfall check</span> this grid point averages <b>${Math.round(rainAvg)} mm a year</b>. ` +
     `If the farm gauge disagrees, set RAIN_SCALE to gauge ÷ ${Math.round(rainAvg)}.` +
     `<br><span>Soil moisture</span> ` + (Object.keys(WM_MM_BY_DATE).length
@@ -1564,9 +1593,9 @@ function renderTable(){
     `<td><b>${p.growth.toFixed(1)}</b></td>` +
     `<td>${p.ndvi != null ? p.ndvi.toFixed(3) : '–'}</td>` +
     `<td>${p.area ? p.area.toFixed(2) : '–'}</td>` +
-    `<td><button class="btn" style="padding:3px 8px;font-size:10px;${p.irrClass==='dry' ? '' :
+    `<td><button class="btn" style="padding:3px 8px;font-size:10px;${p.irrClass!=='irr' ? '' :
       'background:var(--accent);border-color:var(--accent);color:#06140b;'}" ` +
-      `onclick="toggleClass('${escAttr(p.name)}')">${p.irrClass==='dry' ? '🌾 Dry' : '💧 Irr'}</button></td></tr>`
+      `onclick="${waterClick(p.name)}">${waterLabel(p, true)}</button></td></tr>`
   ).join('');
 }
 
@@ -1641,7 +1670,7 @@ function updateIrrSummary(){
   if (!el) return;
   const frac = classAreaFractions();
   el.textContent = frac.total > 0
-    ? `${frac.nIrr} irrigated (${frac.areaIrr.toFixed(0)} ha) · ${frac.nDry} dryland (${frac.areaDry.toFixed(0)} ha)`
+    ? `${frac.nIrr} irrigated · ${frac.nDry} dryland · ${frac.nPart||0} part — irrigated ${frac.areaIrr.toFixed(0)} ha, dryland ${frac.areaDry.toFixed(0)} ha`
     : 'no paddock boundaries yet';
 }
 
@@ -1705,6 +1734,11 @@ window.addEventListener('resize', () => { if (SERIES) drawChart(); });
 /* ---- go ---------------------------------------------------------------- */
 (function start(){
   loadIrrClass();
+  if (FO_IRR){   // the farm's irrigation map decides: no per-phone taps
+    const h = document.getElementById('irr-hint'); if (h) h.innerHTML = 'Irrigated share of each paddock comes from the farm\'s <b>irrigation map</b>. Tap a paddock\'s water button to open it.';
+    document.querySelectorAll('.irr-all').forEach(b => b.style.display = 'none');
+    const m = document.getElementById('btn-irr-map'); if (m) m.style.display = '';
+  }
   loadUseNdvi();
   document.getElementById('btn-ndvi-on').classList.toggle('on', USE_NDVI);
   document.getElementById('btn-ndvi-off').classList.toggle('on', !USE_NDVI);
