@@ -1,5 +1,10 @@
 # Farm One (2.0) - handover notes
 
+Name: **Farm One** (Juani, 18 Dec 2026), replacing "Wainono Farm App" in what
+users see: page title, sign-in screen, home screen name (manifest), access
+request email. Farm data names stay (the "Wainono Station" weather tab,
+wainono.geojson): they belong to the Wainono farm, not to the app.
+
 This repo (`juanignacioituarte-prog/farmone`, `C:\dev\farmone`, page
 https://juanignacioituarte-prog.github.io/farmone/) is the 2.0 version of the
 farm app. It started on 18 Dec 2026 as a full copy of the live app (wainono,
