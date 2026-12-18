@@ -1737,6 +1737,7 @@
                 <span style="font-size: 9px; color: #bdc3c7; font-weight: normal; margin-left: -2px; cursor: pointer; user-select: none;" onclick="toggleSettingsMenu()">v1.1.111</span>
                 <div id="settings-menu" class="dropdown-menu">
                     <div class="dropdown-item" onclick="toggleSettingsMenu(); FarmOne.switchFarm();" style="font-weight: bold;">🏠 <span id="menu-farm-name">Farm</span> <span style="font-weight:normal; color:#7f8c8d;">(switch farm)</span></div>
+                    <div class="dropdown-item" id="menu-item-setup" style="display:none;" onclick="toggleSettingsMenu(); location.href = 'wizard.html?farm=' + encodeURIComponent(FarmOne.farm.id);">⚙️ Farm setup</div>
                     <div class="dropdown-item" id="menu-item-admin" style="display:none;" onclick="switchDashboardMode('admin'); toggleSettingsMenu();">Invite Users</div>
                     <div class="dropdown-item" onclick="switchDashboardMode('health_safety'); toggleSettingsMenu();" style="font-weight: bold; color: #e74c3c;">Health & Safety</div>
                     <div class="dropdown-item" onclick="switchDashboardMode('roster'); toggleSettingsMenu();" style="font-weight: bold; color: #3498db;">📅 Roster</div>
@@ -16720,6 +16721,9 @@ Cancel = pick another date.`);
             document.getElementById('login-screen').style.display = 'none';
             const farmName = document.getElementById('menu-farm-name');
             if (farmName) farmName.textContent = info.farm.name;
+            // Farm setup (wizard.html): superuser, or an admin of this farm.
+            const setupMenu = document.getElementById('menu-item-setup');
+            if (setupMenu) setupMenu.style.display = (info.isSuper || info.farm.role === 'admin') ? 'block' : 'none';
             if (info.isSuper) {
                 const adminMenu = document.getElementById('menu-item-admin');
                 if (adminMenu) adminMenu.style.display = 'block';

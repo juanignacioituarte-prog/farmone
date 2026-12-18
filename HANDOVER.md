@@ -185,6 +185,24 @@ Database); Farm One gets its own new project.
   Real sign-in tested by Juani 18 Dec 2026 on web.app: it worked, and he
   created the first farm "Wainono" as superuser.
   SUPERUSERS in farmone-auth.js must match isSuper() in firestore.rules.
+- Farm setup wizard: BUILT 18 Dec 2026, `wizard.html?farm=<farm>` (same
+  window, back button). Opens after "+ New farm" and from the menu item
+  "Farm setup" (superuser, or the farm's admin). 1. Paddocks: drop a KML,
+  KMZ (JSZip 3.10.1), GeoJSON or zipped shapefile (shpjs 4.0.4, reads the
+  .prj); polygons only (points / lines left out); pick which property is
+  the name, edit names, areas computed on the earth (same method as turf);
+  saving REPLACES the farm's paddocks (confirm), ids PD_<time36>_<n>, same
+  shape as import.html; farms/<farm>.location = average point. 2. Farm
+  info: name, info {water, residual, round}, herds and cows -> written to
+  settings/feed (customHerds, herdCows, cows, residual, round; merge, the
+  1.x herd fields kept) and settings/herds. 3. Modules: superuser only,
+  saved to farms/<farm>.modules; NOT yet used to hide anything (next).
+  Keys: estimated, satellite, partial, feed, grazing_order, fert, silage,
+  print_map, area_report, weather, health_safety, roster, vehicles,
+  maintenance, pke, pumps, audio_breaks, treatments, drafting_gate.
+  Tested in the emulators 18 Dec with the same 12 paddocks as KML, GeoJSON
+  and shapefile (areas match the sheet), herds, modules, and the app
+  showing the new farm's paddocks and herds.
 - Each farm reads its own data (18 Dec 2026, Juani: River Terrace showed
   Wainono data). installDataRouter in farmone-auth.js answers the 1.x GET
   fetches once a farm is open: main script ?type=paddocks, ?type=breaks and

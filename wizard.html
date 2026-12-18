@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script src="farmone-guard.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Farm One - farm setup</title>
+<script src="firebase-config.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 12px 16px 60px; color: #2c3e50; }
+  h2 { margin: 8px 0 4px; }
+  h3 { margin: 0 0 8px; }
+  .top { display: flex; align-items: center; gap: 10px; }
+  .back { background: #fff; color: #2c3e50; border: 1px solid #ccc; }
+  button { padding: 10px 16px; font-size: 15px; border-radius: 8px; border: 1px solid #27ae60; background: #27ae60; color: #fff; font-weight: bold; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.light { background: #fff; color: #27ae60; }
+  .tabs { display: flex; gap: 6px; margin: 14px 0; }
+  .tabs button { flex: 1; background: #ecf0f1; color: #2c3e50; border-color: #ecf0f1; }
+  .tabs button.on { background: #27ae60; color: #fff; border-color: #27ae60; }
+  .step { display: none; }
+  .step.on { display: block; }
+  #drop { border: 2px dashed #95a5a6; border-radius: 12px; padding: 26px; text-align: center; cursor: pointer; background: #f8faf9; }
+  #drop.over { border-color: #27ae60; background: #eafaf1; }
+  #map { height: 340px; border-radius: 10px; margin: 12px 0; display: none; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td, th { padding: 4px 6px; border-bottom: 1px solid #eee; text-align: left; }
+  td input { width: 100%; box-sizing: border-box; padding: 5px; border: 1px solid #ddd; border-radius: 5px; font-size: 14px; }
+  label.f { display: block; margin: 10px 0 3px; font-weight: bold; font-size: 14px; }
+  input.f, select.f { padding: 8px; font-size: 15px; border: 1px solid #ccc; border-radius: 8px; width: 220px; }
+  .msg { margin: 10px 0; font-size: 14px; white-space: pre-wrap; }
+  .warn { color: #c0392b; }
+  .ok { color: #1e8449; }
+  .small { font-size: 13px; color: #7f8c8d; }
+  .mods label { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #f0f0f0; }
+  .mods input { width: 20px; height: 20px; }
+  .core { color: #7f8c8d; }
+</style>
+</head>
+<body>
+<div class="top">
+  <button class="back" onclick="location.href='index.html'">&larr; Back to the map</button>
+  <h2 id="title">Farm setup</h2>
+</div>
+<div id="who" class="small">Starting...</div>
+
+<div id="wiz" style="display:none">
+  <div class="tabs">
+    <button data-step="1" class="on">1. Paddocks</button>
+    <button data-step="2">2. Farm info</button>
+    <button data-step="3">3. Modules</button>
+  </div>
+
+  <!-- 1. Paddocks from a map file -->
+  <div class="step on" id="step1">
+    <h3>Paddocks</h3>
+    <p class="small" id="pd-now"></p>
+    <div id="drop">Drop the farm map here, or tap to choose a file.<br>
+      <span class="small">KML, KMZ, GeoJSON, or a shapefile (.zip with .shp, .dbf and .prj)</span></div>
+    <input type="file" id="file" accept=".kml,.kmz,.geojson,.json,.zip" style="display:none">
+    <div id="pd-msg" class="msg"></div>
+    <div id="map"></div>
+    <div id="pd-edit" style="display:none">
+      <p><label class="small">Paddock name from: <select id="name-from" class="f" style="width:auto"></select></label></p>
+      <table><thead><tr><th>Name</th><th style="width:90px">Area (ha)</th></tr></thead><tbody id="pd-rows"></tbody></table>
+      <p id="pd-total" class="small"></p>
+      <button id="pd-save">Save these paddocks</button>
+    </div>
+  </div>
+
+  <!-- 2. Farm info -->
+  <div class="step" id="step2">
+    <h3>Farm info</h3>
+    <label class="f">Farm name</label><input id="i-name" class="f">
+    <label class="f">Water</label>
+    <select id="i-water" class="f"><option value="">-</option><option value="irrigated">Irrigated</option><option value="dry">Dry</option><option value="part">Part irrigated</option></select>
+    <label class="f">Residual target (kgDM/ha)</label><input id="i-residual" class="f" type="number" min="0" step="50" placeholder="e.g. 1500">
+    <label class="f">Rotation length (days)</label><input id="i-round" class="f" type="number" min="1" step="1" placeholder="e.g. 21">
+    <label class="f">Herds and cows</label>
+    <table><thead><tr><th>Herd name</th><th style="width:110px">Cows</th><th style="width:40px"></th></tr></thead><tbody id="herd-rows"></tbody></table>
+    <p><button class="light" id="herd-add">+ Add herd</button></p>
+    <p class="small" id="i-loc"></p>
+    <button id="i-save">Save farm info</button>
+    <div id="i-msg" class="msg"></div>
+  </div>
+
+  <!-- 3. Modules -->
+  <div class="step" id="step3">
+    <h3>Modules</h3>
+    <p class="small" id="m-who"></p>
+    <p class="core">Always on: map and paddocks, farmwalk (measured), breaks, farm setup, users.</p>
+    <div class="mods" id="mods"></div>
+    <p><button id="m-save">Save modules</button></p>
+    <p class="small">For now this only records the choice. Hiding the modules that are off comes next.</p>
+    <div id="m-msg" class="msg"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://unpkg.com/shpjs@4.0.4/dist/shp.js"></script>
+<script type="module">
+/* Farm One 2.0 - farm setup wizard (Juani, 18 Dec 2026).
+ * Opens as wizard.html?farm=<farm> in the same window (back button to the map).
+ *   1. Paddocks: a KML / KMZ / GeoJSON / zipped shapefile becomes
+ *      farms/<farm>/paddocks/<id> {name, areaHa, geometryType, geometryJson},
+ *      the same shape import.html writes and farmone-auth.js reads. Saving
+ *      REPLACES the farm's paddocks (after a confirm).
+ *   2. Farm info: farms/<farm> {name, info {water, residual, round}, location}
+ *      and the herds in settings/feed (customHerds, herdCows, cows, residual,
+ *      round), which the 1.x screens read.
+ *   3. Modules: farms/<farm>.modules - superuser only (the rules refuse
+ *      anyone else). Admins see them but cannot change them.
+ * Who: the superuser, or an admin of the farm. Others are refused here and by
+ * the rules.
+ */
+const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
+const [{ initializeApp }, A, F] = await Promise.all([
+  import(SDK + 'firebase-app.js'), import(SDK + 'firebase-auth.js'), import(SDK + 'firebase-firestore.js'),
+]);
+const SUPERUSERS = ['juanignacioituarte@gmail.com'];   // must match firestore.rules
+const MODULES = [
+  ['estimated', 'Estimated covers (growth model)'], ['satellite', 'Satellite / NDVI'],
+  ['partial', 'Partial walks'], ['feed', 'Feed / Plan'], ['grazing_order', 'Grazing order'],
+  ['fert', 'Fert'], ['silage', 'Silage'], ['print_map', 'Print map'],
+  ['area_report', 'Weekly area report'], ['weather', 'Weather'],
+  ['health_safety', 'Health & Safety'], ['roster', 'Roster'],
+  ['vehicles', 'Vehicle maintenance'], ['maintenance', 'Farm maintenance'],
+  ['pke', 'PKE silo'], ['pumps', 'Pumps'], ['audio_breaks', 'Audio aid for breaks'],
+  ['treatments', 'Cow treatments'], ['drafting_gate', 'Drafting gate'],
+];
+const HERD_COLORS = ['#fdcb6e', '#74b9ff', '#a29bfe', '#55efc4', '#fab1a0', '#ff7675', '#81ecec', '#e17055'];
+
+const cfg = Object.assign({}, window.FARMONE_FIREBASE_CONFIG);
+if (/\.(web\.app|firebaseapp\.com)$/.test(location.hostname)) cfg.authDomain = location.hostname;
+const app = initializeApp(cfg);
+const auth = A.getAuth(app);
+const db = F.getFirestore(app);
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /[?&]emulator=1/.test(location.search)) {
+  A.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  F.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const say = (el, text, cls) => { $(el).className = 'msg ' + (cls || ''); $(el).textContent = text; };
+const FARM = (new URLSearchParams(location.search).get('farm') || localStorage.getItem('current_farm') || '').trim();
+let isSuper = false, farmDoc = {}, feed = {};
+
+// ---------- tabs ----------
+document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.step').forEach((s) => s.classList.toggle('on', s.id === 'step' + b.dataset.step));
+  if (b.dataset.step === '1' && map) setTimeout(() => map.invalidateSize(), 50);
+});
+
+// ---------- geometry ----------
+// Area on the earth (same method as Leaflet.draw / turf), in hectares.
+const R = 6378137, rad = (d) => d * Math.PI / 180;
+function ringArea(ring) {
+  let a = 0;
+  for (let i = 0, n = ring.length; i < n; i++) {
+    const p1 = ring[i], p2 = ring[(i + 1) % n];
+    a += rad(p2[0] - p1[0]) * (2 + Math.sin(rad(p1[1])) + Math.sin(rad(p2[1])));
+  }
+  return Math.abs(a * R * R / 2);
+}
+const polyArea = (poly) => poly.reduce((s, ring, i) => s + (i ? -1 : 1) * ringArea(ring), 0);
+function areaHa(geom) {
+  const m2 = geom.type === 'Polygon' ? polyArea(geom.coordinates) : geom.coordinates.reduce((s, p) => s + polyArea(p), 0);
+  return m2 / 10000;
+}
+// Only 2D points (KML and shapefiles may add a height).
+const flat = (c) => (typeof c[0] === 'number' ? [c[0], c[1]] : c.map(flat));
+
+// ---------- reading map files ----------
+function kmlToGeoJSON(text) {
+  const xml = new DOMParser().parseFromString(text, 'text/xml');
+  if (xml.querySelector('parsererror')) throw new Error('this KML file could not be read');
+  const coords = (el) => el.textContent.trim().split(/\s+/).map((t) => t.split(',').map(Number)).filter((p) => p.length >= 2 && !isNaN(p[0]) && !isNaN(p[1]));
+  const features = [];
+  xml.querySelectorAll('Placemark').forEach((pm) => {
+    const props = {};
+    const nm = pm.querySelector(':scope > name');
+    if (nm) props.name = nm.textContent.trim();
+    pm.querySelectorAll('ExtendedData Data').forEach((d) => { const v = d.querySelector('value'); if (v) props[d.getAttribute('name')] = v.textContent.trim(); });
+    pm.querySelectorAll('ExtendedData SimpleData').forEach((d) => { props[d.getAttribute('name')] = d.textContent.trim(); });
+    const polys = [...pm.querySelectorAll('Polygon')].map((pg) => {
+      const outer = pg.querySelector('outerBoundaryIs coordinates');
+      if (!outer) return null;
+      return [coords(outer), ...[...pg.querySelectorAll('innerBoundaryIs coordinates')].map(coords)];
+    }).filter(Boolean);
+    if (polys.length === 1) features.push({ type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: polys[0] } });
+    else if (polys.length > 1) features.push({ type: 'Feature', properties: props, geometry: { type: 'MultiPolygon', coordinates: polys } });
+  });
+  return { type: 'FeatureCollection', features };
+}
+async function readFile(file) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.kml')) return kmlToGeoJSON(await file.text());
+  if (name.endsWith('.kmz')) {
+    const zip = await JSZip.loadAsync(await file.arrayBuffer());
+    const kml = Object.values(zip.files).find((f) => /\.kml$/i.test(f.name));
+    if (!kml) throw new Error('there is no KML inside this KMZ');
+    return kmlToGeoJSON(await kml.async('string'));
+  }
+  if (name.endsWith('.zip')) {
+    let gj = await shp(await file.arrayBuffer());   // reads the .prj and returns lon/lat
+    if (Array.isArray(gj)) gj = { type: 'FeatureCollection', features: gj.flatMap((g) => g.features || []) };
+    return gj;
+  }
+  if (name.endsWith('.shp')) throw new Error('a shapefile needs its other files too: put the .shp, .dbf, .shx and .prj in one .zip and drop the .zip');
+  const gj = JSON.parse(await file.text());
+  if (gj.type === 'Feature') return { type: 'FeatureCollection', features: [gj] };
+  if (gj.type === 'Polygon' || gj.type === 'MultiPolygon') return { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: gj }] };
+  return gj;
+}
+
+// ---------- step 1: paddocks ----------
+let map = null, layer = null, paddocks = [], skipped = 0;
+function showMap(fc) {
+  $('map').style.display = 'block';
+  if (!map) {
+    map = L.map('map');
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Esri' }).addTo(map);
+  }
+  if (layer) layer.remove();
+  layer = L.geoJSON(fc, {
+    style: { color: '#f1c40f', weight: 2, fillOpacity: 0.15 },
+    onEachFeature: (f, l) => l.bindTooltip(String(f.properties._name || ''), { permanent: fc.features.length < 80, direction: 'center', className: '' }),
+  }).addTo(map);
+  setTimeout(() => { map.invalidateSize(); if (layer.getBounds().isValid()) map.fitBounds(layer.getBounds(), { padding: [10, 10] }); }, 50);
+}
+function guessNameKey(keys) {
+  return keys.find((k) => /^(name|paddock|paddock_?name|pdk|label|title|id)$/i.test(k)) || keys.find((k) => /name/i.test(k)) || keys[0] || '';
+}
+function fillRows() {
+  const key = $('name-from').value;
+  paddocks.forEach((p, i) => { p.name = String((key && p.props[key] != null && p.props[key] !== '') ? p.props[key] : 'Paddock ' + (i + 1)).trim(); });
+  $('pd-rows').innerHTML = paddocks.map((p, i) => `<tr><td><input data-i="${i}" value="${esc(p.name)}"></td><td>${p.areaHa.toFixed(2)}</td></tr>`).join('');
+  $('pd-rows').querySelectorAll('input').forEach((inp) => inp.oninput = () => { paddocks[inp.dataset.i].name = inp.value.trim(); });
+  const total = paddocks.reduce((s, p) => s + p.areaHa, 0);
+  $('pd-total').textContent = `${paddocks.length} paddocks, ${total.toFixed(1)} ha in total.` + (skipped ? ` ${skipped} shapes that are not areas (points or lines) were left out.` : '');
+  showMap({ type: 'FeatureCollection', features: paddocks.map((p) => ({ type: 'Feature', properties: { _name: p.name }, geometry: p.geometry })) });
+}
+async function takeFile(file) {
+  if (!file) return;
+  say('pd-msg', 'Reading ' + file.name + '...');
+  $('pd-edit').style.display = 'none';
+  try {
+    const fc = await readFile(file);
+    const feats = (fc && fc.features) || [];
+    paddocks = []; skipped = 0;
+    feats.forEach((f) => {
+      const g = f && f.geometry;
+      if (!g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) { skipped++; return; }
+      const geometry = { type: g.type, coordinates: flat(g.coordinates) };
+      const first = geometry.type === 'Polygon' ? geometry.coordinates[0][0] : geometry.coordinates[0][0][0];
+      if (!first || Math.abs(first[0]) > 180 || Math.abs(first[1]) > 90) throw new Error('the map is not in longitude / latitude. For a shapefile, put its .prj file in the .zip too.');
+      paddocks.push({ props: f.properties || {}, geometry, areaHa: areaHa(geometry) });
+    });
+    if (!paddocks.length) throw new Error('no paddock shapes (areas) were found in this file');
+    const keys = [...new Set(paddocks.flatMap((p) => Object.keys(p.props)))].filter((k) => !k.startsWith('_'));
+    $('name-from').innerHTML = keys.map((k) => `<option>${esc(k)}</option>`).join('') + '<option value="">(number them)</option>';
+    $('name-from').value = guessNameKey(keys);
+    fillRows();
+    $('pd-edit').style.display = 'block';
+    say('pd-msg', 'Check the names, then save.', 'ok');
+  } catch (e) {
+    console.error(e);
+    say('pd-msg', 'Could not use this file: ' + e.message, 'warn');
+  }
+}
+$('name-from').onchange = fillRows;
+$('drop').onclick = () => $('file').click();
+$('file').onchange = (e) => takeFile(e.target.files[0]);
+['dragover', 'dragenter'].forEach((ev) => $('drop').addEventListener(ev, (e) => { e.preventDefault(); $('drop').classList.add('over'); }));
+['dragleave', 'drop'].forEach((ev) => $('drop').addEventListener(ev, (e) => { e.preventDefault(); $('drop').classList.remove('over'); }));
+$('drop').addEventListener('drop', (e) => takeFile(e.dataTransfer.files[0]));
+
+async function commitAll(ops) {   // ops: [['set', path, data] | ['del', path]]
+  for (let i = 0; i < ops.length; i += 400) {
+    const b = F.writeBatch(db);
+    ops.slice(i, i + 400).forEach(([op, path, data]) => op === 'set' ? b.set(F.doc(db, path), data) : b.delete(F.doc(db, path)));
+    await b.commit();
+  }
+}
+function centre() {
+  let n = 0, x = 0, y = 0;
+  paddocks.forEach((p) => { const ring = p.geometry.type === 'Polygon' ? p.geometry.coordinates[0] : p.geometry.coordinates[0][0]; ring.forEach((c) => { x += c[0]; y += c[1]; n++; }); });
+  return n ? { lat: +(y / n).toFixed(6), lng: +(x / n).toFixed(6) } : null;
+}
+$('pd-save').onclick = async () => {
+  const names = paddocks.map((p) => p.name);
+  if (names.some((n) => !n)) { say('pd-msg', 'Every paddock needs a name.', 'warn'); return; }
+  const dup = names.filter((n, i) => names.indexOf(n) !== i);
+  if (dup.length) { say('pd-msg', 'Two paddocks have the same name: ' + [...new Set(dup)].join(', '), 'warn'); return; }
+  const old = (await F.getDocs(F.collection(db, `farms/${FARM}/paddocks`))).docs;
+  if (old.length && !confirm(`This farm already has ${old.length} paddocks. Replace them with these ${paddocks.length}?`)) return;
+  $('pd-save').disabled = true;
+  say('pd-msg', 'Saving...');
+  try {
+    const stamp = Date.now().toString(36);
+    const ops = old.map((d) => ['del', d.ref.path]);
+    paddocks.forEach((p, i) => ops.push(['set', `farms/${FARM}/paddocks/PD_${stamp}_${i + 1}`, {
+      name: p.name, areaHa: p.areaHa, geometryType: p.geometry.type, geometryJson: JSON.stringify(p.geometry.coordinates),
+    }]));
+    await commitAll(ops);
+    const loc = centre();
+    if (loc) await F.updateDoc(F.doc(db, 'farms', FARM), { location: loc });
+    farmDoc.location = loc;
+    showLocation();
+    say('pd-msg', `Saved ${paddocks.length} paddocks.` + (old.length ? ` The ${old.length} old ones were removed.` : ''), 'ok');
+    $('pd-now').textContent = `This farm has ${paddocks.length} paddocks.`;
+  } catch (e) {
+    console.error(e);
+    say('pd-msg', 'Not saved: ' + (e.code || e.message), 'warn');
+  }
+  $('pd-save').disabled = false;
+};
+
+// ---------- step 2: farm info ----------
+let herds = [];   // the customHerds objects, without "all"
+function herdRows() {
+  $('herd-rows').innerHTML = herds.map((h, i) => `<tr>
+    <td><input data-i="${i}" data-k="name" value="${esc(h.name)}"></td>
+    <td><input data-i="${i}" data-k="cows" type="number" min="0" value="${esc(h.cows)}"></td>
+    <td><button class="light" data-del="${i}" style="padding:4px 10px">&times;</button></td></tr>`).join('');
+  $('herd-rows').querySelectorAll('input').forEach((inp) => inp.oninput = () => { herds[inp.dataset.i][inp.dataset.k] = inp.value; });
+  $('herd-rows').querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { herds.splice(+b.dataset.del, 1); herdRows(); });
+}
+$('herd-add').onclick = () => {
+  let id = 'herd_' + Date.now();   // unique even when two are added in the same millisecond
+  while (herds.some((h) => h.id === id)) id = 'herd_' + (Number(id.slice(5)) + 1);
+  herds.push({ id, name: 'Herd ' + (herds.length + 1), cows: '', color: HERD_COLORS[herds.length % HERD_COLORS.length], _new: true });
+  herdRows();
+};
+function showLocation() {
+  const l = farmDoc.location;
+  $('i-loc').textContent = l ? `Location (from the paddocks): ${l.lat}, ${l.lng}` : 'Location: comes from the paddocks when you save them.';
+}
+$('i-save').onclick = async () => {
+  const name = $('i-name').value.trim();
+  if (!name) { say('i-msg', 'Type the farm name.', 'warn'); return; }
+  if (herds.some((h) => !String(h.name).trim())) { say('i-msg', 'Every herd needs a name.', 'warn'); return; }
+  const num = (v) => (v === '' || v == null || isNaN(+v)) ? null : +v;
+  const info = { water: $('i-water').value || null, residual: num($('i-residual').value), round: num($('i-round').value) };
+  $('i-save').disabled = true;
+  try {
+    await F.updateDoc(F.doc(db, 'farms', FARM), { name, info, updatedAt: F.serverTimestamp() });
+    // The 1.x screens read herds, cows, residual and rotation from the feed settings.
+    const old = Array.isArray(feed.customHerds) ? feed.customHerds : [];
+    const all = old.find((h) => h.id === 'all') || { id: 'all', name: 'All Herds', color: '#7f8c8d', on_grass: false, on_crop: false, custom_crop_feed: null, m2_per_cow: null, mag_on: false, mag_g: null, cal_on: false, cal_g: null, unit_id: null };
+    const customHerds = [all, ...herds.map((h) => {
+      const base = old.find((o) => o.id === h.id) || { on_grass: true, on_crop: false, custom_crop_feed: null, m2_per_cow: null, mag_on: false, mag_g: null, cal_on: false, cal_g: null, unit_id: null };
+      return Object.assign({}, base, { id: h.id, name: String(h.name).trim(), color: h.color || base.color || '#fdcb6e' });
+    })];
+    const herdCows = Object.assign({}, feed.herdCows || {});
+    herds.forEach((h) => { herdCows[h.id] = num(h.cows) || 0; });
+    const cows = herds.reduce((s, h) => s + (num(h.cows) || 0), 0);
+    const upd = { customHerds, herdCows, cows };
+    if (info.residual != null) upd.residual = info.residual;
+    if (info.round != null) upd.round = info.round;
+    await F.setDoc(F.doc(db, `farms/${FARM}/settings/feed`), upd, { merge: true });
+    await F.setDoc(F.doc(db, `farms/${FARM}/settings/herds`), { herds: customHerds, herdCows }, { merge: true });
+    Object.assign(feed, upd);
+    $('title').textContent = 'Farm setup: ' + name;
+    say('i-msg', 'Saved.', 'ok');
+  } catch (e) {
+    console.error(e);
+    say('i-msg', 'Not saved: ' + (e.code || e.message), 'warn');
+  }
+  $('i-save').disabled = false;
+};
+
+// ---------- step 3: modules ----------
+function moduleRows() {
+  const on = farmDoc.modules || {};
+  $('mods').innerHTML = MODULES.map(([k, label]) => `<label><input type="checkbox" data-m="${k}" ${on[k] ? 'checked' : ''} ${isSuper ? '' : 'disabled'}> ${esc(label)}</label>`).join('');
+  $('m-save').style.display = isSuper ? '' : 'none';
+  $('m-who').textContent = isSuper ? 'Only you (superuser) can turn modules on or off.' : 'Only the app owner can turn modules on or off. Ask Juani.';
+}
+$('m-save').onclick = async () => {
+  const modules = {};
+  document.querySelectorAll('[data-m]').forEach((c) => { modules[c.dataset.m] = c.checked; });
+  $('m-save').disabled = true;
+  try {
+    await F.updateDoc(F.doc(db, 'farms', FARM), { modules });
+    farmDoc.modules = modules;
+    say('m-msg', 'Saved. ' + Object.values(modules).filter(Boolean).length + ' modules on.', 'ok');
+  } catch (e) {
+    say('m-msg', 'Not saved: ' + (e.code || e.message), 'warn');
+  }
+  $('m-save').disabled = false;
+};
+
+// ---------- start ----------
+A.onAuthStateChanged(auth, async (user) => {
+  if (!user) { $('who').innerHTML = 'Not signed in. <a href="index.html">Open the app</a> and sign in first.'; return; }
+  if (!FARM) { $('who').innerHTML = 'No farm chosen. <a href="index.html">Open the app</a> and pick a farm.'; return; }
+  const email = (user.email || '').toLowerCase();
+  isSuper = user.emailVerified && SUPERUSERS.includes(email);
+  let role = isSuper ? 'superuser' : '';
+  try {
+    if (!isSuper) { const m = await F.getDoc(F.doc(db, `farms/${FARM}/members/${user.uid}`)); role = m.exists() ? m.data().role : ''; }
+    if (role !== 'superuser' && role !== 'admin') { $('who').innerHTML = `Signed in as ${esc(email)}. Only the farm's admin can change the farm setup.`; return; }
+    const d = await F.getDoc(F.doc(db, 'farms', FARM));
+    if (!d.exists()) { $('who').textContent = `There is no farm "${FARM}".`; return; }
+    farmDoc = d.data();
+    const fd = await F.getDoc(F.doc(db, `farms/${FARM}/settings/feed`));
+    feed = fd.exists() ? fd.data() : {};
+    const count = (await F.getCountFromServer(F.collection(db, `farms/${FARM}/paddocks`))).data().count;
+    $('pd-now').textContent = count ? `This farm has ${count} paddocks. Drop a new map to replace them.` : 'This farm has no paddocks yet.';
+  } catch (e) {
+    console.error(e);
+    $('who').textContent = 'Could not open the farm: ' + (e.code || e.message);
+    return;
+  }
+  $('title').textContent = 'Farm setup: ' + (farmDoc.name || FARM);
+  $('who').textContent = `Signed in as ${email} (${role}).`;
+  const info = farmDoc.info || {};
+  $('i-name').value = farmDoc.name || '';
+  $('i-water').value = info.water || '';
+  $('i-residual').value = info.residual != null ? info.residual : (feed.residual != null ? feed.residual : '');
+  $('i-round').value = info.round != null ? info.round : (feed.round != null ? feed.round : '');
+  herds = (Array.isArray(feed.customHerds) ? feed.customHerds : []).filter((h) => h.id !== 'all')
+    .map((h) => ({ id: h.id, name: h.name, color: h.color, cows: (feed.herdCows || {})[h.id] != null ? feed.herdCows[h.id] : '' }));
+  herdRows();
+  showLocation();
+  moduleRows();
+  $('wiz').style.display = 'block';
+  window.FarmOneWizard = { takeFile, auth, db, F };   // for tests
+});
+</script>
+</body>
+</html>

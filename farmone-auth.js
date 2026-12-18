@@ -98,7 +98,7 @@ function showPicker() {
 }
 
 // Superuser only (the rules refuse anyone else). The full farm wizard (map,
-// herds, modules) comes later; this makes the farm with its name.
+// herds, modules) is wizard.html: a new farm opens there.
 function showNewFarm() {
     show(`<p style="font-weight:bold; margin:0 0 6px;">New farm</p>
           <input id="fo-farm-name" placeholder="Farm name" style="width:240px; padding:10px; font-size:15px; border:1px solid #ccc; border-radius:8px;">
@@ -110,7 +110,12 @@ function showNewFarm() {
         const name = $('fo-farm-name').value.trim();
         if (!name) { $('fo-msg').textContent = 'Type the farm name.'; return; }
         $('fo-create').disabled = true;
-        try { enter(await createFarm(name)); }
+        // A new farm opens in the setup wizard (paddocks, farm info, modules).
+        try {
+            const farm = await createFarm(name);
+            try { localStorage.setItem(LAST_FARM_KEY, farm.id); } catch (e) {}
+            location.href = 'wizard.html?farm=' + encodeURIComponent(farm.id) + (useEmulator ? '&emulator=1' : '');
+        }
         catch (e) { $('fo-msg').textContent = 'Not created: ' + e.message; $('fo-create').disabled = false; }
     };
 }
