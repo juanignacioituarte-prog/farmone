@@ -325,15 +325,20 @@ function installDataRouter(farmId, liveSheets) {
         const snap = await F.getDocs(F.query(F.collection(db, `${base}/ndvi`), F.orderBy('date', 'desc'), F.limit(15)));
         if (snap.empty) return null;
         const lines = ['paddock_name,date,ndvi_mean,cloud_pc,map_id'];
+        const ndre = {};   // ndvi tile url -> ndre tile url, for the NDRE button
         snap.docs.forEach((d) => {
             const n = d.data();
             const [y, m, dd] = String(n.date).split('-');
             const date = `${dd}/${m}/${y}`;
             const url = (n.tiles && n.tiles.ndvi && n.tiles.ndvi.url) || '';
+            if (url && n.tiles.ndre && n.tiles.ndre.url) ndre[url] = n.tiles.ndre.url;
             Object.values(n.paddocks || {}).forEach((p) => {
                 lines.push([p.name, date, p.ndvi == null ? '' : p.ndvi, n.cloudPc == null ? '' : n.cloudPc, url].map(csvCell).join(','));
             });
         });
+        window.FARMONE_NDRE = ndre;
+        const btn = document.getElementById('btn-ndre');
+        if (btn && Object.keys(ndre).length) btn.style.display = '';
         return lines.join('\n') + '\n';
     };
     // key -> Promise of { kind, text } or null (no copy). Read once per visit.
@@ -420,7 +425,7 @@ function installDataRouter(farmId, liveSheets) {
  * Treatments and Drafting gate have no button in the app yet. */
 const MODULE_UI = {
     estimated: ['#fw-view-estimate', '#wedge-src-estimated', '[onclick*="openGrowthPage"]'],
-    satellite: ['#btn-ndvi', '#fw-view-satellite', '#pm-bg-ndvi'],
+    satellite: ['#btn-ndvi', '#btn-ndre', '#fw-view-satellite', '#pm-bg-ndvi'],
     partial: ['#btn-check'],
     feed: ['#btn-mode-feed', '#btn-plan'],
     grazing_order: ['[onclick*="openGrazingOrder"]'],

@@ -1481,7 +1481,8 @@
         <div class="map-controls">
             <div id="latest-date" class="date-label">LATEST DATA: --</div>
             <div id="sat-layer-controls" class="layer-group">
-                <button id="btn-ndvi" class="layer-btn" onclick="setLayerMode('ndvi')">NDVI</button>
+                <button id="btn-ndvi" class="layer-btn" onclick="foSetIndex('ndvi'); setLayerMode('ndvi')">NDVI</button>
+                <button id="btn-ndre" class="layer-btn" style="display:none;" onclick="foSetIndex('ndre'); setLayerMode('ndvi')" title="Red-edge index: keeps working at higher covers, where NDVI goes flat">NDRE</button>
                 <button id="btn-sat" class="layer-btn active" onclick="setLayerMode('satellite')">SATELLITE</button>
                 <button id="btn-cover" class="layer-btn" onclick="setLayerMode('cover')">COVER MAP</button>
             </div>
@@ -13082,7 +13083,9 @@ Cancel = pick another date.`);
 
         function setLayerMode(mode) {
             currentViewMode = mode;
-            document.getElementById('btn-ndvi').classList.toggle('active', mode === 'ndvi');
+            document.getElementById('btn-ndvi').classList.toggle('active', mode === 'ndvi' && foIndex !== 'ndre');
+            const foNdreBtn = document.getElementById('btn-ndre');
+            if (foNdreBtn) foNdreBtn.classList.toggle('active', mode === 'ndvi' && foIndex === 'ndre');
             document.getElementById('btn-sat').classList.toggle('active', mode === 'satellite');
             document.getElementById('btn-cover').classList.toggle('active', mode === 'cover');
             document.getElementById('legend').style.display = (mode === 'cover') ? 'block' : 'none';
@@ -13099,8 +13102,22 @@ Cancel = pick another date.`);
             updateGeoStyles();
         }
 
+        /* Farm One 2.0 (18 Dec 2026): NDRE layer. The NDVI job writes an NDRE
+         * tile for each date beside the NDVI one; farmone-auth.js fills
+         * window.FARMONE_NDRE {<ndvi tile url>: <ndre tile url>} and shows the
+         * NDRE button only when this farm has them. NDRE uses the same map
+         * layer as NDVI, with the other tile url. */
+        let foIndex = 'ndvi', foNdviUrl = '';
+        function foSetIndex(idx) {
+            foIndex = (idx === 'ndre' && window.FARMONE_NDRE && window.FARMONE_NDRE[foNdviUrl]) ? 'ndre' : 'ndvi';
+            const n = document.getElementById('btn-ndre');
+            if (n) n.classList.toggle('active', foIndex === 'ndre');
+            if (foNdviUrl) updateMapTile(foNdviUrl);
+        }
         function updateMapTile(url) {
             if (!url || url.length < 10) return;
+            foNdviUrl = url;
+            if (foIndex === 'ndre' && window.FARMONE_NDRE && window.FARMONE_NDRE[url]) url = window.FARMONE_NDRE[url];
             if (ndviLayer) map.removeLayer(ndviLayer);
             ndviLayer = L.tileLayer(url, { opacity: 0.7, maxZoom: 20 });
             if (currentDashboardMode === 'satellite' && currentViewMode === 'ndvi') ndviLayer.addTo(map);

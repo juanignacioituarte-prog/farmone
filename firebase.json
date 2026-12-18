@@ -16,8 +16,7 @@
       "tests/**",
       "**/.*",
       "**/node_modules/**",
-      ".github/**",
-      "functions/**"
+      ".github/**"
     ]
   },
   "emulators": {
@@ -30,18 +29,5 @@
     "auth": {
       "port": 9099
     }
-  },
-  "functions": [
-    {
-      "source": "functions",
-      "codebase": "default",
-      "runtime": "python312",
-      "ignore": [
-        "venv",
-        ".git",
-        "__pycache__",
-        "*.log"
-      ]
-    }
-  ]
+  }
 }

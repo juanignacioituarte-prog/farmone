@@ -209,26 +209,31 @@ Database); Farm One gets its own new project.
   Tested in the emulators 18 Dec with the same 12 paddocks as KML, GeoJSON
   and shapefile (areas match the sheet), herds, modules, and the app
   showing the new farm's paddocks and herds.
-- NDVI for every farm: CODE WRITTEN 18 Dec 2026, NOT DEPLOYED (plan:
-  NDVI-PLAN.md; Juani: run in Firebase, not GitHub Actions; automatic for
-  new farms; same Earth Engine maths as farm-biomass-sync). functions/main.py
-  (Python 3.12, australia-southeast1): ndvi_daily (18:00 UTC, every farm with
-  modules.satellite true, newest 3 dates, refreshes tile URLs) and
-  ndvi_new_farm (farms/{farm} written + satellite on + paddocks + no NDVI ->
-  one backfill of up to 12 dates in 90 days, claimed with ndviStatus.backfillAt).
-  Writes farms/<farm>/ndvi/<YYYY-MM-DD> {date, cloudPc, images, paddocks
-  {<id>: {name, ndvi, ndre}}, tiles {ndvi, ndre: {url, createdAt}}} and
-  farms/<farm>.ndviStatus. The app answers the satellite CSV (PUB1 gid
-  1426555702) from farms/<farm>/ndvi (ndviCsv in farmone-auth.js), newest 15
-  dates; with none it uses the copy / live sheet as before. Wainono has no
-  modules list (satellite not ticked), so the function skips it until
-  Satellite is ticked for it. Earth Engine: keyless, the function's service
-  account on project EE_PROJECT (default farmone-76b21). Before deploy: Blaze
-  plan, farmone-76b21 registered for Earth Engine, the runtime service
-  account given Earth Engine Resource Writer + Service Usage Consumer.
-  Deploy by hand: `npx -y firebase-tools@14 deploy --only functions`
-  (needs functions/venv: python -m venv venv; venv pip install -r
-  requirements.txt). The GitHub workflow deploys Hosting only.
+- NDVI for every farm (18 Dec 2026; plan NDVI-PLAN.md). Juani first chose
+  Firebase Cloud Functions, then "keep using github": registering
+  farmone-76b21 for Earth Engine offered a commercial plan of NZD 912/month,
+  and cross-project roles got complicated. So it runs in the repo
+  farm-biomass-sync (C:\dev\farm-biomass-sync), NEW workflow farmone.yml
+  (every 3 hours, '15 */3 * * *') running farmone_ndvi.py with the same
+  secret GCP_SERVICE_ACCOUNT_KEY as ndvi.yml (Earth Engine project
+  ndvi-project-484422). ndvi.yml / the Wainono sheets are NOT changed.
+  For every farm with modules.satellite true and paddocks: no NDVI yet -> a
+  backfill of up to 12 clear dates in 90 days; else once a day (ndviStatus
+  .lastRun older than 20 h) the newest 3 dates (refreshes tile URLs). Same
+  maths as fetch_ndvi.py, days mosaicked, plus NDRE (B8A, B5). Writes
+  farms/<farm>/ndvi/<YYYY-MM-DD> {date, cloudPc, images, paddocks {<id>:
+  {name, ndvi, ndre}}, tiles {ndvi, ndre: {url, createdAt}}} and
+  farms/<farm>.ndviStatus. NEEDS: that key's service account given "Cloud
+  Datastore User" in farmone-76b21 (the run log prints its email).
+  App: the satellite CSV (PUB1 gid 1426555702) is answered from
+  farms/<farm>/ndvi (ndviCsv in farmone-auth.js, newest 15 dates); none ->
+  the copy / live sheet as before. NDRE button (#btn-ndre, index.html
+  foSetIndex) shows when the farm has NDRE tiles; it swaps the NDVI layer's
+  tile url (window.FARMONE_NDRE). Wainono has no modules list, so the job
+  skips it until Satellite is ticked for it.
+  Leftover: a broken half-deployed Cloud Function ndvi_daily
+  (australia-southeast1, no schedule, never runs) - delete it in the Cloud
+  console (Cloud Run functions). Blaze is on (Juani, 18 Dec).
 - Each farm reads its own data (18 Dec 2026, Juani: River Terrace showed
   Wainono data). installDataRouter in farmone-auth.js answers the 1.x GET
   fetches once a farm is open: main script ?type=paddocks, ?type=breaks and
