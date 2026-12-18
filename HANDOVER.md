@@ -152,7 +152,20 @@ Database); Farm One gets its own new project.
   Hosting, address https://farmone-76b21.web.app (own origin, so no shared
   storage with wainono; allows a private repo for free). A GitHub Action will
   publish every push to main. NOT set up yet: `firebase init hosting:github`.
-- Still to switch on in the console: Authentication > Google, Firestore.
+- Switched on 18 Dec 2026: Authentication > Google; Firestore (Standard,
+  `(default)`, australia-southeast1 Sydney, cannot be moved).
+- Rules: `firestore.rules`, DEPLOYED 18 Dec 2026 (`firebase deploy --only
+  firestore:rules`). Superuser = Juani's email (verified) in isSuper().
+  The farm picker reads collectionGroup('members') where uid == my uid, so
+  every member document must carry `uid` (and `email`, `role`).
+- Tests: `tests/rules.test.mjs` (8 tests, all pass). Run from the repo:
+  `npx -y firebase-tools@14 emulators:exec --only firestore "npm --prefix tests test"`
+  (firebase-tools 16 wants Java 25; this PC has Java 21, so the emulator
+  runs with v14; deploys work with v16). First time: `npm --prefix tests install`.
+- Firebase CLI: installed globally on the Zenbook (`npm i -g firebase-tools`),
+  logged in as Juani. The other computer needs the same once.
+- `firebase.json`: rules + hosting (serves the repo folder, skips notes,
+  Apps Script files, board/, tests/). `.firebaserc`: default farmone-76b21.
 
 **Protecting the code (Juani, 18 Dec 2026: keep in the plan, do not build yet)**
 No web page can be made copy-proof: what the browser runs, it downloads.
