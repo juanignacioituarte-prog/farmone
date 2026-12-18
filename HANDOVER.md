@@ -189,7 +189,7 @@ Database); Farm One gets its own new project.
   the live Wainono sheets (writes refused by the guard). Each module moves
   to farms/<farm>/... when it is rebuilt.
 - Wainono test copy (Juani, 18 Dec 2026: copy Wainono into Firebase to
-  test with real data; core first). `import.html` (superuser only) READS
+  test with real data; core first). `import.html` (superuser only, farm picked on the page) READS
   the live sheets (GET) and writes farms/wainono/: paddocks/<paddockId>
   {name, areaHa, sheetFarmId, geometryType, geometryJson (string: no arrays
   in arrays in Firestore)}, farmwalks/<YYYY-MM-DD> {date, count, rows

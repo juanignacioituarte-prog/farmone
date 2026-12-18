@@ -17,9 +17,10 @@
 <body>
 <h2>Copy Wainono data into Farm One</h2>
 <p>Superuser only. This page <b>reads</b> the live Wainono Google Sheets and writes a
-<b>test copy</b> into Firebase, farm <code>wainono</code>. The sheets and the live app
+<b>test copy</b> into the Firebase farm you pick below. The sheets and the live app
 are not changed. Run it again any time to refresh the copy.</p>
 <p>Copies the core: paddocks, farmwalks, breaks, herds and feed settings.</p>
+<p>Copy into farm: <select id="farm" disabled style="padding:8px; font-size:15px;"></select></p>
 <button id="go" disabled>Copy now</button>
 <div id="log">Starting...</div>
 
@@ -28,16 +29,16 @@ are not changed. Run it again any time to refresh the copy.</p>
  * (Juani, 18 Dec 2026: "copy wainono data into firebase to start testing").
  *
  * Reads (GET only; the guard refuses any POST to the live scripts):
- *   main Apps Script ?type=paddocks  -> farms/wainono/paddocks/<paddockId>
- *   main Apps Script ?type=breaks    -> farms/wainono/breaks/<id>
- *   main Apps Script (feed settings) -> farms/wainono/settings/feed
- *                                       farms/wainono/settings/herds
- *   farmwalk history CSV             -> farms/wainono/farmwalks/<YYYY-MM-DD>
- * Writes a record of each copy to farms/wainono/imports/<time>.
+ *   main Apps Script ?type=paddocks  -> farms/<farm>/paddocks/<paddockId>
+ *   main Apps Script ?type=breaks    -> farms/<farm>/breaks/<id>
+ *   main Apps Script (feed settings) -> farms/<farm>/settings/feed
+ *                                       farms/<farm>/settings/herds
+ *   farmwalk history CSV             -> farms/<farm>/farmwalks/<YYYY-MM-DD>
+ * Writes a record of each copy to farms/<farm>/imports/<time>.
  * Firestore cannot hold arrays inside arrays, so paddock geometry is saved as
  * a JSON string (geometryJson).
  */
-const FARM = 'wainono';
+let FARM = '';   // the farm picked on the page
 const SCRIPT = 'https://script.google.com/macros/s/AKfycbzRkkZ9pxJnFYiBpbLdgy_WXoG_itdfnjL199NvOLLxCGrPfh2drA1lcCVditsKxbe2/exec';
 const FARMWALK_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ1OhQkUXzp_TuFwnePsBSp2XlHE7Pw165eReEsOUyLwSldUuvviIdx-M8j0bbII2SYc7trwpjfM6aA/pub?gid=470390408&single=true&output=csv';
 const SUPERUSERS = ['juanignacioituarte@gmail.com'];
@@ -100,6 +101,9 @@ async function writeAll(items, label) {
 }
 
 async function copyNow() {
+  FARM = document.getElementById('farm').value;
+  if (!FARM) return;
+  if (!confirm('Copy the Wainono data into farm "' + FARM + '"?')) return;
   $go.disabled = true;
   const counts = {};
   const t0 = Date.now();
@@ -180,11 +184,18 @@ A.onAuthStateChanged(auth, async (user) => {
     log(`Signed in as ${email}. Only the superuser can copy data.`, 'warn');
     return;
   }
-  try {
-    const farm = await F.getDoc(F.doc(db, 'farms', FARM));
-    if (!farm.exists()) { log(`There is no farm "${FARM}" yet. Create it in the app first.`, 'warn'); return; }
-    log(`Signed in as ${email}. Farm: ${farm.data().name} (${FARM}).`);
-  } catch (e) { log('Could not read the farm: ' + e.message, 'warn'); return; }
+  // The superuser sees every farm; the copy goes into the one picked.
+  const $farm = document.getElementById('farm');
+  let farms;
+  try { farms = (await F.getDocs(F.collection(db, 'farms'))).docs.map((d) => ({ id: d.id, name: d.data().name || d.id })); }
+  catch (e) { log('Could not read the farms: ' + e.message, 'warn'); return; }
+  if (!farms.length) { log('There are no farms yet. Create one in the app first.', 'warn'); return; }
+  farms.sort((x, y) => x.name.localeCompare(y.name));
+  $farm.innerHTML = farms.map((f) => `<option value="${f.id}">${f.name.replace(/</g, '&lt;')} (${f.id})</option>`).join('');
+  const guess = farms.find((f) => /wainono/i.test(f.id + ' ' + f.name));
+  if (guess) $farm.value = guess.id;
+  $farm.disabled = false;
+  log(`Signed in as ${email}. Pick the farm, then Copy now.`);
   $go.disabled = false;
   $go.onclick = copyNow;
 });
