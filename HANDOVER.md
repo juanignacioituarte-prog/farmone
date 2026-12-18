@@ -143,6 +143,17 @@ including `modules`.
 gate.html uses a different Firebase project (drafting-gate, Realtime
 Database); Farm One gets its own new project.
 
+**Firebase project (made by Juani 18 Dec 2026)**
+- Project `farmone-76b21` (Juani's Google account), console
+  https://console.firebase.google.com/project/farmone-76b21/overview
+- Web app "Farm One web"; its settings are in `firebase-config.js`
+  (not secret).
+- Hosting: DECIDED 18 Dec 2026, Farm One moves from GitHub Pages to Firebase
+  Hosting, address https://farmone-76b21.web.app (own origin, so no shared
+  storage with wainono; allows a private repo for free). A GitHub Action will
+  publish every push to main. NOT set up yet: `firebase init hosting:github`.
+- Still to switch on in the console: Authentication > Google, Firestore.
+
 **Protecting the code (Juani, 18 Dec 2026: keep in the plan, do not build yet)**
 No web page can be made copy-proof: what the browser runs, it downloads.
 Agreed order, strongest first:
