@@ -150,8 +150,23 @@ Database); Farm One gets its own new project.
   (not secret).
 - Hosting: DECIDED 18 Dec 2026, Farm One moves from GitHub Pages to Firebase
   Hosting, address https://farmone-76b21.web.app (own origin, so no shared
-  storage with wainono; allows a private repo for free). A GitHub Action will
-  publish every push to main. NOT set up yet: `firebase init hosting:github`.
+  storage with wainono; allows a private repo for free).
+- Publishing: LIVE since 18 Dec 2026. `.github/workflows/firebase-hosting.yml`
+  publishes every push to main (about 1 minute); first run succeeded.
+  Keyless, no secret in GitHub: Workload Identity Federation, pool `github`,
+  provider `github-farmone` (issuer token.actions.githubusercontent.com,
+  condition: repository == juanignacioituarte-prog/farmone), which may act
+  as service account `github-action-1501451076@farmone-76b21.iam.gserviceaccount.com`
+  (roles: Firebase Hosting Admin, Firebase Authentication Admin, Cloud Run
+  Viewer, API Keys Viewer). IAM, IAM Credentials and STS APIs are on.
+  (`firebase init hosting:github` failed: the IAM API was off, then GitHub
+  refused its repo access; the keyless way replaced it.)
+- The old GitHub Pages copy (github.io/farmone/) is still published too.
+  Turn Pages off once nobody uses that address.
+- Sign-in at farmone-76b21.web.app: the 1.x Google button uses the live
+  app's own OAuth client, which does not list this address, so it will
+  probably not sign in there. Fine: 2.0 sign-in becomes Firebase Auth
+  (web.app and firebaseapp.com are allowed by default).
 - Switched on 18 Dec 2026: Authentication > Google; Firestore (Standard,
   `(default)`, australia-southeast1 Sydney, cannot be moved).
 - Rules: `firestore.rules`, DEPLOYED 18 Dec 2026 (`firebase deploy --only
