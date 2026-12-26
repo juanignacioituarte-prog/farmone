@@ -15525,6 +15525,40 @@ Cancel = pick another date.`);
             }
         }
 
+        /* Creation date of a break (Juani, 26 Dec 2026): managers (the farm's
+         * admin, or the superuser) hold a break card to select it; each selected
+         * card then shows its creation date, and changing it moves the break to
+         * that day. The time of day is kept. The grazing history, growth since
+         * the last break and the area reports all read createdAt. */
+        function canEditBreakDate() {
+            const fo = window.FarmOne;
+            if (fo && fo.farm) return !!(fo.isSuper || fo.farm.role === 'admin');
+            return typeof isAdmin === 'function' && isAdmin();
+        }
+        function breakDateValue(brk) {
+            const d = brk && brk.createdAt ? new Date(brk.createdAt) : null;
+            if (!d || !isFinite(d.getTime())) return '';
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+        function setBreakCreatedDate(breakId, value) {
+            if (!canEditBreakDate()) return alert('Only a manager can change when a break was made.');
+            const brk = savedBreaks.find(b => String(b.id) === String(breakId));
+            const p = String(value || '').split('-').map(Number);
+            if (!brk || p.length !== 3 || p.some(x => !x)) return;
+            const old = brk.createdAt ? new Date(brk.createdAt) : new Date();
+            const t = isFinite(old.getTime()) ? old : new Date();
+            const d = new Date(p[0], p[1] - 1, p[2], t.getHours(), t.getMinutes(), t.getSeconds());
+            if (d.getTime() > Date.now()) { renderBreaksDashboard(); return alert('A break cannot be made in the future.'); }
+            brk.createdAt = d.toISOString();
+            brk.lastEditedBy = localStorage.getItem('auth_name') || 'Unknown User';
+            brk.lastEditedAt = new Date().toISOString();
+            brk.synced = false;
+            saveBreaks();
+            saveToCloud(true);
+            renderBreaksDashboard();
+            highlightSelectedBreaksOnMap();
+        }
+
         function renameBreak(breakId, newName) {
             const brk = savedBreaks.find(b => b.id === breakId);
             if (brk) { 
@@ -16414,6 +16448,13 @@ Cancel = pick another date.`);
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; padding-right:50px;">
                         <input class="break-name-input" value="${brk.name}" onchange="renameBreak('${brk.id}', this.value)" onclick="event.stopPropagation()" />
                     </div>
+                    ${breakSelectMode && canEditBreakDate() ? `
+                    <div style="display:flex; align-items:center; gap:6px; margin:-2px 0 8px;" onclick="event.stopPropagation()" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()">
+                        <span class="label" style="margin:0;">CREATED</span>
+                        <input type="date" class="break-date-input" value="${breakDateValue(brk)}" max="${breakDateValue({ createdAt: new Date().toISOString() })}"
+                               onchange="setBreakCreatedDate('${brk.id}', this.value)"
+                               style="padding:4px 6px; border:1px solid #ccc; border-radius:5px; font-size:12px; font-weight:bold; color:#2c3e50;" />
+                    </div>` : ''}
                     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px">
                         <div>
                             <span class="label">${isLineMode ? 'FACE LENGTH' : 'AREA'}</span>
