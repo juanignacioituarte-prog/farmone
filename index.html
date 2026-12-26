@@ -9080,6 +9080,74 @@
             return foundPaddock;
         }
 
+        /* The paddock a break is in (Juani, 26 Dec 2026): the paddock it
+         * overlaps most. The old way took the average of the corners, and for a
+         * whole-paddock break (dozens of points on the fence) that point can
+         * fall outside the paddock - the break then had no paddock and
+         * "last grazed" skipped it (31 Break 29, 20 Dec). Lines and failures
+         * fall back to a vote of the corners, then the average point. */
+        function getPaddockForVertices(verts) {
+            const v = (verts || []).filter(p => p && isFinite(p.lat) && isFinite(p.lng));
+            if (!v.length) return null;
+            const layers = [];
+            if (customPaddockLayer) customPaddockLayer.eachLayer(l => {
+                const first = (l.getLatLngs()[0] || [])[0];
+                const cp = first && customPaddocks.find(p => p.vertices && p.vertices[0] && p.vertices[0].lat === first.lat);
+                if (cp) layers.push({ name: cp.name, layer: l });
+            });
+            if (geoLayer) geoLayer.eachLayer(l => { const n = l.feature && l.feature.properties && l.feature.properties.name; if (n) layers.push({ name: n, layer: l }); });
+            if (v.length >= 3 && typeof turf !== 'undefined') {
+                try {
+                    const ring = v.map(p => [p.lng, p.lat]); ring.push(ring[0]);
+                    let poly = turf.polygon([ring]);
+                    const parts = turf.unkinkPolygon ? turf.unkinkPolygon(poly) : null;
+                    if (parts && parts.features.length > 1) poly = parts.features.reduce((m, f) => turf.area(f) > turf.area(m) ? f : m);
+                    const bb = L.latLngBounds(v.map(p => [p.lat, p.lng]));
+                    let best = null, bestA = 0;
+                    layers.forEach(({ name, layer }) => {
+                        if (layer.getBounds && !layer.getBounds().intersects(bb)) return;
+                        try {
+                            const ix = turf.intersect(poly, layer.toGeoJSON());
+                            const ar = ix ? turf.area(ix) : 0;
+                            if (ar > bestA) { bestA = ar; best = name; }
+                        } catch (e) { /* bad shape: skip it */ }
+                    });
+                    if (best) return best;
+                } catch (e) { /* fall back below */ }
+            }
+            const votes = {};
+            v.forEach(p => { const n = getPaddockFromPoint(p); if (n) votes[n] = (votes[n] || 0) + 1; });
+            const top = Object.entries(votes).sort((x, y) => y[1] - x[1])[0];
+            if (top) return top[0];
+            const c = { lat: v.reduce((s, p) => s + p.lat, 0) / v.length, lng: v.reduce((s, p) => s + p.lng, 0) / v.length };
+            return getPaddockFromPoint(c);
+        }
+
+        /* Breaks saved with no paddock get one from their shape. On a farm that
+         * saves to Firebase the name is saved; on Wainono (read from the live
+         * sheet) it is only filled in here, each time the app loads. */
+        function fillMissingBreakPaddocks() {
+            if (!geoLayer || !Array.isArray(savedBreaks) || !savedBreaks.length) return 0;
+            const fo = window.FarmOne;
+            const saves = !!(fo && fo.farm && !fo.farm.liveSheets);
+            let n = 0;
+            savedBreaks.forEach(b => {
+                if (!b || b.isDeleted || String(b.paddock || '').trim() || !b.vertices || b.vertices.length < 2) return;
+                const p = getPaddockForVertices(b.vertices);
+                if (!p || p === 'Unknown') return;
+                b.paddock = p; n++;
+                if (saves) b.synced = false;
+            });
+            if (n) {
+                console.log('Filled the paddock of ' + n + ' breaks');
+                if (saves) saveBreaks();
+                else localStorage.setItem('farm_breaks', JSON.stringify(savedBreaks));
+                if (typeof GR !== 'undefined' && GR.ready && typeof grApplyCorrection === 'function') grApplyCorrection();
+                if (currentDashboardMode === 'breaks') { renderBreaksDashboard(); renderBreaksOnMap(); }
+            }
+            return n;
+        }
+
         function setBreakFullscreen(isFullscreen) {
             const sidebar = document.getElementById('sidebar');
             const mapEl = document.getElementById('map');
@@ -11573,6 +11641,7 @@ Cancel = pick another date.`);
                     }
                 }).addTo(map);
                 if (fitBounds && geoLayer.getBounds().isValid()) map.fitBounds(geoLayer.getBounds());
+                setTimeout(fillMissingBreakPaddocks, 0);
                 // Farm One 2.0: a farm with no paddocks yet (new farm) gets a note.
                 const noPd = document.getElementById('fo-no-paddocks');
                 if (!(data.features || []).length) {
@@ -13153,7 +13222,7 @@ Cancel = pick another date.`);
             drawingVertices.forEach(v => { centerLat += v.lat; centerLng += v.lng; });
             centerLat /= drawingVertices.length;
             centerLng /= drawingVertices.length;
-            let paddockName = getPaddockFromPoint({ lat: centerLat, lng: centerLng });
+            let paddockName = getPaddockForVertices(drawingVertices);
             
             if (!paddockName || !paddockMap[paddockName]) {
                 return alert("No paddock found under drawing. Draw points inside a paddock first.");
@@ -14250,6 +14319,7 @@ Cancel = pick another date.`);
                             
                             savedBreaks = finalBreaks;
                             localStorage.setItem('farm_breaks', JSON.stringify(savedBreaks));
+                            fillMissingBreakPaddocks();
                             if (GR.ready) grApplyCorrection();   // the pairs depend on the breaks
                             
                             if (currentDashboardMode === 'breaks') {
@@ -14396,6 +14466,7 @@ Cancel = pick another date.`);
                             });
 
                             localStorage.setItem('farm_breaks', JSON.stringify(savedBreaks));
+                            fillMissingBreakPaddocks();
                             if (currentDashboardMode === 'breaks') {
                                 renderBreaksDashboard();
                                 renderBreaksOnMap();
@@ -14853,7 +14924,7 @@ Cancel = pick another date.`);
                 drawingVertices.forEach(v => { centerLat += v.lat; centerLng += v.lng; });
                 centerLat /= drawingVertices.length;
                 centerLng /= drawingVertices.length;
-                let paddockName = getPaddockFromPoint({ lat: centerLat, lng: centerLng });
+                let paddockName = getPaddockForVertices(drawingVertices);
 
                 let baseName = paddockName ? paddockName : (isLineMode ? 'Crop Line' : (isCropBreak ? 'Crop Break' : 'Break'));
                 let breaksInPaddock = savedBreaks.filter(b => b.name && b.name.startsWith(baseName)).length;
@@ -16361,7 +16432,7 @@ Cancel = pick another date.`);
                     brk.vertices.forEach(v => { centerLat += v.lat; centerLng += v.lng; });
                     centerLat /= brk.vertices.length;
                     centerLng /= brk.vertices.length;
-                    paddockName = getPaddockFromPoint({ lat: centerLat, lng: centerLng });
+                    paddockName = getPaddockForVertices(brk.vertices);
                 }
                 /* The cover the cows went into: the paddock's last walk before
                  * the break, plus the estimated farm average growth from measured
@@ -16727,7 +16798,7 @@ Cancel = pick another date.`);
             brk.vertices.forEach(v => { centerLat += v.lat; centerLng += v.lng; });
             centerLat /= brk.vertices.length;
             centerLng /= brk.vertices.length;
-            brk.paddock = getPaddockFromPoint({ lat: centerLat, lng: centerLng });
+            brk.paddock = getPaddockForVertices(brk.vertices) || brk.paddock || null;
 
             if (isLineMode) {
                 const hGroup = BREAK_GROUPS.find(g => g.id === brk.group);
