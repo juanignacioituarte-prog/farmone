@@ -4080,7 +4080,9 @@
         }
 
         /* ---- the GROWTH page (gr.html), inside the app ---- */
-        function openGrowthPage() {
+        async function openGrowthPage() {
+            // read the saved irrigation map again: it may have been saved since the app opened
+            if (window.FarmOne && FarmOne.loadIrrigation) { try { await FarmOne.loadIrrigation(); } catch (e) {} }
             closeGrowthPage();
             const t = growthOn(new Date());
             const wrap = document.createElement('div');

@@ -47,6 +47,16 @@ if (useEmulator) {
 }
 
 const FarmOne = window.FarmOne = {
+    // (Re)reads the farm's saved irrigation map. Called on entering a farm and
+    // each time GROWTH opens, so a map saved meanwhile is used at once.
+    async loadIrrigation() {
+        if (!FarmOne.farm) return null;
+        try {
+            const ir = await F.getDoc(F.doc(db, `farms/${FarmOne.farm.id}/settings/irrigation`));
+            FarmOne.irrigation = ir.exists() && ir.data().pct ? ir.data().pct : null;
+        } catch (e) { console.warn('Farm One: irrigation map not read', e); }
+        return FarmOne.irrigation;
+    },
     // Irrigated share 0..1 of a paddock from the irrigation map, or null.
     irrFrac(name) {
         const p = FarmOne.irrigation;
@@ -590,11 +600,7 @@ async function enter(farm) {
     // farms/<farm>/settings/irrigation.pct {paddock name lower case: 0..100}.
     // null when the farm has no irrigation map yet (GR then uses its old
     // per-phone irrigated / dryland taps).
-    FarmOne.irrigation = null;
-    try {
-        const ir = await F.getDoc(F.doc(db, `farms/${farm.id}/settings/irrigation`));
-        if (ir.exists() && ir.data().pct) FarmOne.irrigation = ir.data().pct;
-    } catch (e) { console.warn('Farm One: irrigation map not read', e); }
+    await FarmOne.loadIrrigation();
     installDataRouter(farm.id, farm.liveSheets);
     applyModules(farm);
     const u = FarmOne.user;
