@@ -1,7 +1,7 @@
 // Farm One 2.0: own cache names. /farmone/ and /wainono/ share one origin, so
 // they share cache storage; only ever delete our own 'farmone-' caches.
 const CACHE_PREFIX = 'farmone-';
-const CACHE_NAME = CACHE_PREFIX + 'v2.0.0';
+const CACHE_NAME = CACHE_PREFIX + 'v2.0.1';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
@@ -44,9 +44,13 @@ self.addEventListener('fetch', event => {
         return;
     }
 
-    // Network First strategy (ensures latest version is loaded if online)
+    // Network First strategy (ensures latest version is loaded if online).
+    // Our own pages are asked for with cache: 'no-cache' (26 Dec 2026): a plain
+    // fetch let the browser hand back a copy up to an hour old (Firebase's old
+    // max-age=3600), so phones kept running last version's gr.html.
+    const own = url.origin === self.location.origin && event.request.method === 'GET';
     event.respondWith(
-        fetch(event.request)
+        (own ? fetch(event.request.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(event.request))
             .then(networkResponse => {
                 // If valid response, update cache
                 if (networkResponse && networkResponse.ok) {
