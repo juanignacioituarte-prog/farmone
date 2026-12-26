@@ -350,6 +350,8 @@ function foIrr(){
   catch(e){ return null; }
 }
 const FO_IRR = foIrr();
+// inside the Farm One app at all (the map may not be saved yet)
+const FO_APP = (() => { try { return !!(window.parent && window.parent !== window && window.parent.FarmOne && window.parent.FarmOne.farm); } catch(e){ return false; } })();
 function irrFrac(name){
   if (FO_IRR) { const f = FO_IRR.irrFrac(name); if (f != null) return f; }
   return classFor(name) === 'dry' ? 0 : 1;
@@ -516,12 +518,43 @@ async function loadWeather(){
   // The archive is the ground truth but runs about two weeks behind. The
   // forecast endpoint carries roughly 70 days of past days, which covers the
   // gap, so the two are stitched and the archive wins wherever it has a value.
-  const [arcRes, fcRes] = await Promise.all([
-    fetchT(`https://archive-api.open-meteo.com/v1/archive?${base}&start_date=${iso(start)}&end_date=${iso(arcEnd)}`),
-    fetchT(`https://api.open-meteo.com/v1/forecast?${base}&past_days=60&forecast_days=16`)
-  ]);
-  if (!arcRes.ok || !fcRes.ok) throw new Error("Open-Meteo did not answer");
-  const arc = await arcRes.json(), fc = await fcRes.json();
+  /* The archive is asked one calendar year at a time (26 Dec 2026). Ten years
+   * in one request now takes Open-Meteo about 30 s, past FETCH_MS, so the page
+   * sat on "reading..." for good; and more than a few requests at once are
+   * refused (429). So: two at a time, a refused one is tried again, and a
+   * finished year is kept on this phone - it never changes - so after the
+   * first load only the current year is asked for.                        */
+  const yearUrl = (y) => `https://archive-api.open-meteo.com/v1/archive?${base}&start_date=${y}-01-01&end_date=${iso(new Date(Math.min(arcEnd.getTime(), new Date(y, 11, 31).getTime())))}`;
+  async function archiveYear(y){
+    const done = y < arcEnd.getFullYear(), key = 'gr_wx_year_v1_' + y;
+    if (done){ try { const c = JSON.parse(localStorage.getItem(key) || 'null'); if (c && c.time && c.time.length > 360) return c; } catch(e){} }
+    for (let i = 0; ; i++){
+      const r = await fetchT(yearUrl(y));
+      if (r.ok){
+        const D = (await r.json()).daily || {};
+        if (done) { try { localStorage.setItem(key, JSON.stringify(D)); } catch(e){} }
+        return D;
+      }
+      if (r.status !== 429 || i >= 5) throw new Error('Open-Meteo did not answer (' + r.status + ')');
+      await new Promise(ok => setTimeout(ok, 1500 * (i + 1)));
+    }
+  }
+  const years = [];
+  for (let y = start.getFullYear(); y <= arcEnd.getFullYear(); y++) years.push(y);
+  const got = {};
+  const fcP = fetchT(`https://api.open-meteo.com/v1/forecast?${base}&past_days=60&forecast_days=16`);
+  const queue = years.slice();
+  await Promise.all([0, 1].map(async () => { while (queue.length){ const y = queue.shift(); got[y] = await archiveYear(y); } }));
+  const fcRes = await fcP;
+  if (!fcRes.ok) throw new Error("Open-Meteo did not answer");
+  const fc = await fcRes.json();
+  // the years joined back into one answer, in date order, from the start date on
+  const arc = { daily: {} };
+  const from = iso(start);
+  years.forEach(y => {
+    const D = got[y] || {}, keep = (D.time || []).map(t => t >= from);
+    Object.keys(D).forEach(k => { arc.daily[k] = (arc.daily[k] || []).concat(D[k].filter((_, i) => keep[i])); });
+  });
 
   const rows = new Map();
   const soak = (j, isForecast) => {
@@ -1737,6 +1770,10 @@ window.addEventListener('resize', () => { if (SERIES) drawChart(); });
   if (FO_IRR){   // the farm's irrigation map decides: no per-phone taps
     const h = document.getElementById('irr-hint'); if (h) h.innerHTML = 'Irrigated share of each paddock comes from the farm\'s <b>irrigation map</b>. Tap a paddock\'s water button to open it.';
     document.querySelectorAll('.irr-all').forEach(b => b.style.display = 'none');
+    const m = document.getElementById('btn-irr-map'); if (m) m.style.display = '';
+  } else if (FO_APP){   // in the app, but this farm's irrigation map is not saved yet
+    const h = document.getElementById('irr-hint');
+    if (h) h.innerHTML = '<b>No irrigation map saved for this farm yet</b>, so this page uses the irrigated / dryland taps below. Open the <b>irrigation map</b>, check the pivots and tap Save - then reopen this page.';
     const m = document.getElementById('btn-irr-map'); if (m) m.style.display = '';
   }
   loadUseNdvi();
