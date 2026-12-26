@@ -3280,7 +3280,8 @@
             [['irr', true], ['dry', false]].forEach(([k, irrigated]) => {
                 let sw = GR_MODEL.FC_MM;
                 days.forEach(d => {
-                    sw += d.rain * GR_MODEL.RAIN_SCALE - d.pet * GR_MODEL.KC;
+                    // FAO-56: water used is cut by the same stress factor as growth (as gr.html, 26 Dec 2026)
+                    sw += d.rain * GR_MODEL.RAIN_SCALE - d.pet * GR_MODEL.KC * grM(sw);
                     if (irrigated && GR_MODEL.IRR_MONTHS.indexOf(d.date.getMonth() + 1) !== -1 && sw < GR_MODEL.IRR_TRIGGER) sw += GR_MODEL.IRR_MM_DAY;
                     sw = grClamp(sw, GR_MODEL.WILT_MM, GR_MODEL.FC_MM);
                     d['pot' + k] = (d.rad == null) ? null : GR_MODEL.MAX_GROWTH * grT(d.gddSm) * grM(sw) * grR(d.rad);

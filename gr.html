@@ -477,7 +477,11 @@ function runWaterBalance(days, sw0, irrigated, swProp, mProp, override){
   swProp = swProp || 'sw'; mProp = mProp || 'm';
   let sw = sw0;
   for (const d of days){
-    sw += (d.rain || 0) * MODEL.RAIN_SCALE - (d.pet || 0) * MODEL.KC;
+    // Water used = PET x crop factor x the same stress factor that slows the
+    // grass (FAO-56: actual ET = Ks x crop ET). Taking the full PET out of a
+    // nearly dry soil drove dryland to wilting point - and growth to 0 - about
+    // 12 days after a fill (Juani, 26 Dec 2026).
+    sw += (d.rain || 0) * MODEL.RAIN_SCALE - (d.pet || 0) * MODEL.KC * mFactor(sw);
     // A pivot puts a set depth on each day it runs. Jumping the soil straight
     // back to full instead made the growth line saw up and down every week.
     if (irrigated && inIrrSeason(d.date) && sw < MODEL.IRR_TRIGGER) sw += MODEL.IRR_MM_DAY;
