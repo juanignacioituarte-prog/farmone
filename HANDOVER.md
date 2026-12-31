@@ -1453,3 +1453,12 @@ Added 26 November 2026 (Zenbook):
 - `new-look.html` (10 Dec 2026): a copy of the app in the drafting gate style.
   Juani dismissed it for now; it was removed the same day and is in git
   history (commit af1301b) if it is wanted again.
+
+## Growth model per paddock (31 Dec 2026)
+
+- Each paddock has its own growth and soil water: the irrigated and dryland runs mixed by its share on the irrigation map (`grMix`, `paddockGrowthOn`, `paddockSoil` in index.html; the Soil column in gr.html). `estimateCover` and GROWTH CHECK use it. `growthOn` is still the farm average.
+- Low ground that holds water: marked on irrigation.html, saved as `settings/irrigation.low`. `FarmOne.waterFrac` counts it as irrigated. Wainono: L9 and 33.
+- The correction from the last walk uses only paddocks NOT grazed between the walks when there are 5 or more; grazed ones start from an assumed residual (1500).
+- `grFarmAverage` is redone when the areas or the out list arrive. Before, the farm average depended on what loaded first.
+- Checked on the 28 Dec 2026 walk (21 ungrazed paddocks): miss 13.8 kg/day against 15.0 before.
+- Still open: gr.html and the weather use Wainono's location, boundaries and history for every farm; no limit on cover (U2 over 8000); the month calibration keeps some grazed pairs; gr.html still splits growth by NDVI (link with measured growth 0.13); NDVI covers use the fixed formula because the calibration sheet gives no walks, and cloudy images are not skipped.

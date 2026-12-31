@@ -54,9 +54,15 @@ const FarmOne = window.FarmOne = {
         try {
             const ir = await F.getDoc(F.doc(db, `farms/${FarmOne.farm.id}/settings/irrigation`));
             FarmOne.irrigation = ir.exists() && ir.data().pct ? ir.data().pct : null;
+            FarmOne.lowGround = (ir.exists() && ir.data().low) || [];
         } catch (e) { console.warn('Farm One: irrigation map not read', e); }
         return FarmOne.irrigation;
     },
+    // Low ground that holds water (marked on the irrigation map).
+    isLow(name) { return (FarmOne.lowGround || []).includes(String(name == null ? '' : name).trim().toLowerCase()); },
+    // The share the growth model uses: low ground does not dry out, so it
+    // grows as an irrigated paddock does, whatever its irrigated %.
+    waterFrac(name) { const f = FarmOne.irrFrac(name); return f != null && FarmOne.isLow(name) ? 1 : f; },
     // Irrigated share 0..1 of a paddock from the irrigation map, or null.
     irrFrac(name) {
         const p = FarmOne.irrigation;

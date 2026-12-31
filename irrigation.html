@@ -64,6 +64,7 @@
   <span class="key"><i style="background:#f39c12"></i>Part</span>
   <span class="key"><i style="background:#c0392b"></i>Dryland</span>
   <span class="key"><i style="background:#fff; border:2px dashed #00bcd4"></i>Irrigation drawn</span>
+  <span class="key">〰 Low ground, holds water</span>
   <span id="sum"></span>
   <span id="msg" class="msg"></span>
 </div>
@@ -81,6 +82,9 @@
  *             into points when it is read)
  *   overrides {paddock name: 0..100}   (set by hand, wins over the map)
  *   pct       {paddock name lower case: 0..100}  <- what GR and the app read
+ *   low       [paddock name lower case]  low ground that holds water: the growth
+ *             model does not dry it out, whatever its irrigated % (Juani, 31 Dec
+ *             2026: L9 and 33 kept growing in the December dry spell)
  *   updatedAt, updatedBy
  * Who: anyone on the farm can look; workers and up can save (Firestore rules).
  */
@@ -127,6 +131,7 @@ let paddocks = [];        // {id, name, areaHa, feature}
 let shapes = [];          // see the note at the top
 let overrides = {};       // name -> 0..100
 let mapPct = {};          // name -> 0..100 from the drawn irrigation
+let lowSet = new Set();   // low ground that holds water, names in lower case
 let dirty = false;
 let tab = 'pdk';          // 'pdk' | 'draw'
 let mode = null;          // null | 'pivot' | 'area'
@@ -179,7 +184,7 @@ function drawPaddocks() {
       interactive: tab === 'pdk',
       style: { color: '#fff', weight: 1, fillColor: colour(pct), fillOpacity: tab === 'pdk' ? 0.5 : 0.25 },
     });
-    lay.bindTooltip(`${esc(p.name)} ${pct}%${overrides[p.name] != null ? ' ✎' : ''}`, { permanent: true, direction: 'center', className: 'pdk-lab' });
+    lay.bindTooltip(`${esc(p.name)} ${pct}%${overrides[p.name] != null ? ' ✎' : ''}${lowSet.has(low(p.name)) ? ' 〰' : ''}`, { permanent: true, direction: 'center', className: 'pdk-lab' });
     if (tab === 'pdk') lay.on('click', (e) => { L.DomEvent.stopPropagation(e); paddockPopup(p, e.latlng); });
     lay.addTo(pdkLayer);
   });
@@ -253,11 +258,13 @@ function paddockPopup(p, at) {
       <input id="ov" type="number" min="0" max="100" value="${own != null ? own : ''}" placeholder="%" style="width:60px; padding:5px">
       <button data-v="ov" style="padding:5px 8px">Set</button>
       ${own != null ? '<button data-v="clear" style="padding:5px 8px">Use the map</button>' : ''}
-    </div>`;
+    </div>
+    <button data-v="low" style="margin-top:8px; padding:6px 8px; width:100%${lowSet.has(low(p.name)) ? ';background:#16a085;color:#fff' : ''}">〰 Low ground, holds water: ${lowSet.has(low(p.name)) ? 'YES' : 'NO'}</button>`;
   const pop = L.popup().setLatLng(at).setContent(html).openOn(map);
   pop.getElement().querySelectorAll('button[data-v]').forEach((b) => b.onclick = () => {
     const v = b.dataset.v;
-    if (v === 'clear') delete overrides[p.name];
+    if (v === 'low') { const k = low(p.name); if (lowSet.has(k)) lowSet.delete(k); else lowSet.add(k); }
+    else if (v === 'clear') delete overrides[p.name];
     else {
       const n = v === 'ov' ? Number(pop.getElement().querySelector('#ov').value) : Number(v);
       if (!isFinite(n) || n < 0 || n > 100) return;
@@ -342,7 +349,7 @@ $('b-save').onclick = async () => {
   paddocks.forEach((p) => { pct[low(p.name)] = pctOf(p.name); });
   try {
     await F.setDoc(F.doc(db, `farms/${FARM}/settings/irrigation`), {
-      shapes: shapes.map((s) => JSON.parse(JSON.stringify(s))), overrides, pct,
+      shapes: shapes.map((s) => JSON.parse(JSON.stringify(s))), overrides, pct, low: [...lowSet].sort(),
       updatedAt: F.serverTimestamp(), updatedBy: (auth.currentUser && auth.currentUser.email) || '',
     });
     dirty = false; say('✓ Saved. GR and the growth figures use it from the next time the app opens.', 'ok');
@@ -379,6 +386,7 @@ A.onAuthStateChanged(auth, async (user) => {
     if (ir.exists()) {
       shapes = (ir.data().shapes || []).map(asPolygon);
       overrides = ir.data().overrides || {};
+      lowSet = new Set(ir.data().low || []);
     } else if (START_FILE[FARM]) {
       try {
         shapes = (await (await fetch(START_FILE[FARM], { cache: 'no-store' })).json()).map(asPolygon);

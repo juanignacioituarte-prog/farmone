@@ -202,6 +202,7 @@
     <table id="pdk-table"><thead><tr>
       <th onclick="sortTable('name')">Paddock</th>
       <th onclick="sortTable('growth')">Growth</th>
+      <th onclick="sortTable('sw')">Soil mm</th>
       <th onclick="sortTable('ndvi')">NDVI</th>
       <th onclick="sortTable('area')">Area ha</th>
       <th onclick="sortTable('irrClass')">Water</th>
@@ -353,7 +354,8 @@ const FO_IRR = foIrr();
 // inside the Farm One app at all (the map may not be saved yet)
 const FO_APP = (() => { try { return !!(window.parent && window.parent !== window && window.parent.FarmOne && window.parent.FarmOne.farm); } catch(e){ return false; } })();
 function irrFrac(name){
-  if (FO_IRR) { const f = FO_IRR.irrFrac(name); if (f != null) return f; }
+  // low ground that holds water counts as irrigated (FarmOne.waterFrac)
+  if (FO_IRR) { const f = (FO_IRR.waterFrac || FO_IRR.irrFrac)(name); if (f != null) return f; }
   return classFor(name) === 'dry' ? 0 : 1;
 }
 const classOf = f => f >= 1 ? 'irr' : f <= 0 ? 'dry' : 'part';
@@ -361,6 +363,7 @@ function openIrrigationMap(){
   try { window.top.location.href = 'irrigation.html?farm=' + encodeURIComponent(window.parent.FarmOne.farm.id); } catch(e){}
 }
 function waterLabel(p, short){
+  if (FO_IRR && FO_IRR.isLow && FO_IRR.isLow(p.name)) return short ? '〰 Low' : '〰 Low ground, holds water';
   if (p.irrClass === 'part') return `💧 ${p.irrPct}%`;
   return p.irrClass === 'dry' ? (short ? '🌾 Dry' : '🌾 Dryland') : (short ? '💧 Irr' : '💧 Irrigated');
 }
@@ -1001,9 +1004,11 @@ function buildPaddocks(){
     const fIrr = irrFrac(name);
     const irrClass = classOf(fIrr), irrPct = Math.round(fIrr * 100);
     const growth = (fIrr * baseIrr + (1 - fIrr) * baseDry) * nf;
+    // soil water of this paddock, mixed by its irrigated share the same way
+    const sw = t.swIrr != null && t.swDry != null ? fIrr * t.swIrr + (1 - fIrr) * t.swDry : null;
     const area = AREAS[name] || 0;
     return { name, growth, ndvi: e ? e.ndvi : null, ndviDate: e ? e.date : null,
-             nf, area, total: growth * area, isOut: !!out, outReason: out || '', irrClass, irrPct };
+             nf, area, total: growth * area, isOut: !!out, outReason: out || '', irrClass, irrPct, sw };
   }).sort((a,b) => b.growth - a.growth);
 }
 
@@ -1219,6 +1224,12 @@ async function withRetry(fn, tries){
   throw last;
 }
 
+// The red box under the header. It was missing, so a weather failure left the
+// page on "reading…" for ever (31 Dec 2026).
+function showErr(html){
+  const el = document.getElementById('err');
+  el.innerHTML = html; el.style.display = 'block';
+}
 async function loadAll(){
   const btn = document.getElementById('btn-refresh');
   btn.textContent = '…'; btn.disabled = true;
@@ -1302,6 +1313,7 @@ function growthColor(g){
 // open web, but an apostrophe in a name would otherwise break the handler.
 function escAttr(s){ return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
 
+const soilPct = sw => Math.round((sw - MODEL.WILT_MM) / (MODEL.FC_MM - MODEL.WILT_MM) * 100);
 function drawMap(geo){
   if (!map){
     map = L.map('map', { zoomControl:false, minZoom:12, maxZoom:19 })
@@ -1327,6 +1339,7 @@ function drawMap(geo){
           `<div style="font-weight:700;margin-bottom:4px">${p.name}</div>` +
           (p.isOut ? `<div style="color:#c0392b">OUT — ${p.outReason}</div>` : '') +
           `<div><b>${p.growth.toFixed(1)}</b> kgDM/ha/day</div>` +
+          (p.sw != null ? `<div style="font-size:11px;color:#555">soil water ${Math.round(p.sw)} mm (${soilPct(p.sw)}% of what grass can use)</div>` : '') +
           `<div style="font-size:11px;color:#555">NDVI ${p.ndvi != null ? p.ndvi.toFixed(3) : '–'}` +
           `${p.ndviDate ? ' · ' + fmtNZ(p.ndviDate) : ''}</div>` +
           `<div style="font-size:11px;color:#555">${p.area.toFixed(2)} ha · ` +
@@ -1628,6 +1641,7 @@ function renderTable(){
     `<td><span class="dot" style="background:${p.isOut ? '#3a423f' : growthColor(p.growth)}"></span>${p.name}` +
       (p.isOut ? ` <span style="color:#78847f;font-size:10px">${p.outReason}</span>` : '') + `</td>` +
     `<td><b>${p.growth.toFixed(1)}</b></td>` +
+    `<td>${p.sw != null ? Math.round(p.sw) : '–'}</td>` +
     `<td>${p.ndvi != null ? p.ndvi.toFixed(3) : '–'}</td>` +
     `<td>${p.area ? p.area.toFixed(2) : '–'}</td>` +
     `<td><button class="btn" style="padding:3px 8px;font-size:10px;${p.irrClass!=='irr' ? '' :

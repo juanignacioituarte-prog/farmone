@@ -3150,7 +3150,7 @@
         }
 
         /* ===================== GROWTH FROM MEASURED WEATHER =====================
-         * Estimated cover = last farmwalk cover + the farm average growth of
+         * Estimated cover = last farmwalk cover + the paddock's own growth of
          * every day since, from MEASURED weather. Used on BREAKS and every
          * screen that is not the farmwalk itself (Juani, 12 Oct 2026), in place
          * of the satellite estimate. The SATELLITE screen still shows the
@@ -3194,7 +3194,8 @@
         // Irrigated share 0..1: from the farm's irrigation map (irrigation.html,
         // Farm One 2.0), else gr.html's per-phone irrigated / dryland taps.
         function grIrrFrac(name) {
-            const f = window.FarmOne && FarmOne.irrFrac ? FarmOne.irrFrac(name) : null;
+            // low ground that holds water counts as irrigated (FarmOne.waterFrac)
+            const f = window.FarmOne && FarmOne.waterFrac ? FarmOne.waterFrac(name) : null;
             if (f != null) return f;
             try { return (JSON.parse(localStorage.getItem('gr_irrigation_class') || '{}') || {})[normName(name)] === 'dry' ? 0 : 1; }
             catch (e) { return 1; }
@@ -3284,6 +3285,7 @@
                     sw += d.rain * GR_MODEL.RAIN_SCALE - d.pet * GR_MODEL.KC * grM(sw);
                     if (irrigated && GR_MODEL.IRR_MONTHS.indexOf(d.date.getMonth() + 1) !== -1 && sw < GR_MODEL.IRR_TRIGGER) sw += GR_MODEL.IRR_MM_DAY;
                     sw = grClamp(sw, GR_MODEL.WILT_MM, GR_MODEL.FC_MM);
+                    d['sw' + k] = sw;
                     d['pot' + k] = (d.rad == null) ? null : GR_MODEL.MAX_GROWTH * grT(d.gddSm) * grM(sw) * grR(d.rad);
                 });
             });
@@ -3322,7 +3324,26 @@
             for (let mo = 1; mo <= 12; mo++) { const f = sum(kept.filter(x => x.month === mo).map(x => x.f)); months[mo] = f != null ? f : (overall != null ? overall : 1); }
             GR.cal = { months, n: kept.length };
 
-            // The farm average: irrigated and dryland blended by area, paddocks out left out.
+            GR.runs = new Map();   // iso -> both water runs, for growth and soil water per paddock
+            days.forEach(d => {
+                if (d.potirr == null || d.potdry == null) return;
+                const cm = months[d.date.getMonth() + 1];
+                GR.runs.set(d.iso, { irr: d.potirr * cm, dry: d.potdry * cm, swIrr: d.swirr, swDry: d.swdry });
+            });
+            GR.ready = true; GR.error = '';
+            grApplyCorrection(true);
+            estimatedBuiltAt = 0;
+            if (currentDashboardMode === 'estimate' && typeof renderDashboard === 'function') renderDashboard();
+            if (currentDashboardMode === 'plan' && wedgeSource === 'estimated' && typeof calculateFeedLogic === 'function') { updateFarmStats(); calculateFeedLogic(); }
+            if (typeof updateGeoStyles === 'function') updateGeoStyles();
+            if (typeof renderBreaksDashboard === 'function') renderBreaksDashboard();
+        }
+
+        /* The farm average: irrigated and dryland blended by area, paddocks out
+         * left out. Worked out again with every correction, because the areas and
+         * the out list can arrive after the weather: built before them, the whole
+         * farm counted as irrigated (found 31 Dec 2026). */
+        function grFarmAverage() {
             let aIrr = 0, aDry = 0;
             Object.keys(areaLookup || {}).forEach(n => {
                 if (excludedPaddocks.get(normName(n))) return;
@@ -3331,18 +3352,7 @@
             });
             const fIrr = (aIrr + aDry) > 0 ? aIrr / (aIrr + aDry) : 1;
             GR.dailyRaw = new Map();
-            days.forEach(d => {
-                if (d.potirr == null || d.potdry == null) return;
-                GR.dailyRaw.set(d.iso, (fIrr * d.potirr + (1 - fIrr) * d.potdry) * months[d.date.getMonth() + 1]);
-            });
-            GR.daily = new Map(GR.dailyRaw);
-            GR.ready = true; GR.error = '';
-            grApplyCorrection(true);
-            estimatedBuiltAt = 0;
-            if (currentDashboardMode === 'estimate' && typeof renderDashboard === 'function') renderDashboard();
-            if (currentDashboardMode === 'plan' && wedgeSource === 'estimated' && typeof calculateFeedLogic === 'function') { updateFarmStats(); calculateFeedLogic(); }
-            if (typeof updateGeoStyles === 'function') updateGeoStyles();
-            if (typeof renderBreaksDashboard === 'function') renderBreaksDashboard();
+            GR.runs.forEach((r, iso) => GR.dailyRaw.set(iso, fIrr * r.irr + (1 - fIrr) * r.dry));
         }
 
         /* The correction from the LAST measurement (Juani, 13 Oct 2026): the
@@ -3355,21 +3365,27 @@
          * new one, e.g. "the model was 9% high on 13 Oct, so use x0.91 until the
          * next walk". Every estimate uses model x factor (GR.daily); GR.dailyRaw
          * keeps the model's own numbers, which GROWTH CHECK compares against. */
+        /* Juani, 31 Dec 2026: when the walk has GR_CORR_MIN_N or more paddocks NOT
+         * grazed since the cover before, only those set the factor. The grazed
+         * ones start from an assumed residual (1500), and on 28 Dec they alone
+         * pushed the factor from about 0.97 to 1.11. */
         const GR_CORR_MIN_N = 5, GR_CORR_CLAMP = [0.5, 1.5];
         GR.corr = { factor: 1, n: 0, applied: false, date: null, actual: null, model: null };
         function grApplyCorrection(quiet) {
-            if (!GR.dailyRaw) return;
+            if (!GR.runs) return;
+            grFarmAverage();
             const byDate = {};
             growthCompareIntervals().forEach(r => { (byDate[grIso(r.to)] = byDate[grIso(r.to)] || []).push(r); });
             const last = Object.keys(byDate).sort().reverse().find(d => byDate[d].length >= GR_CORR_MIN_N);
-            const pairs = last ? byDate[last] : [];
+            const ungrazed = last ? byDate[last].filter(r => r.kind === 'walk') : [];
+            const pairs = ungrazed.length >= GR_CORR_MIN_N ? ungrazed : (last ? byDate[last] : []);
             const act = pairs.reduce((a, r) => a + r.actual * r.days, 0);
             const est = pairs.reduce((a, r) => a + r.estimated * r.days, 0);
             const days = pairs.reduce((a, r) => a + r.days, 0);
             const ok = pairs.length >= GR_CORR_MIN_N && est > 0;
             const factor = ok ? Math.max(GR_CORR_CLAMP[0], Math.min(GR_CORR_CLAMP[1], act / est)) : 1;
             const changed = Math.abs(factor - GR.corr.factor) > 0.001 || ok !== GR.corr.applied;
-            GR.corr = { factor: factor, n: pairs.length, applied: ok, date: ok ? pairs[0].to : null,
+            GR.corr = { factor: factor, ungrazed: pairs === ungrazed, n: pairs.length, applied: ok, date: ok ? pairs[0].to : null,
                 actual: ok ? act / days : null, model: ok ? est / days : null };
             GR.daily = new Map();
             GR.dailyRaw.forEach((v, k) => GR.daily.set(k, v * factor));
@@ -3382,6 +3398,35 @@
 
         // The farm average growth on one day, kgDM/ha/day (corrected).
         function growthOn(date) { return GR.daily.get(grIso(date)); }
+
+        /* Growth and soil water of ONE paddock (Juani, 31 Dec 2026), from its
+         * irrigated share f on the irrigation map (0 dryland .. 1 irrigated): the
+         * two water runs mixed by that share. grMix is before the correction, as
+         * GR.dailyRaw is; paddockGrowthOn is corrected, as growthOn is. */
+        function grMix(f, iso) {
+            const r = GR.runs && GR.runs.get(iso);
+            return r ? f * r.irr + (1 - f) * r.dry : null;
+        }
+        function paddockGrowthOn(pName, date) {
+            const g = grMix(grIrrFrac(pName), grIso(date));
+            return g == null ? null : g * GR.corr.factor;
+        }
+        function paddockGrowth7(pName) {
+            const v = [];
+            for (let k = 0; k < 7; k++) { const g = paddockGrowthOn(pName, new Date(Date.now() - k * GR_DAY)); if (g != null) v.push(g); }
+            return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+        }
+        // Soil water in mm, and as a share of what the grass can use (0-100%).
+        function paddockSoil(pName, date) {
+            const r = GR.runs && GR.runs.get(grIso(date || new Date()));
+            if (!r) return null;
+            const f = grIrrFrac(pName), mm = f * r.swIrr + (1 - f) * r.swDry;
+            return { mm: Math.round(mm), pct: Math.round((mm - GR_MODEL.WILT_MM) / (GR_MODEL.FC_MM - GR_MODEL.WILT_MM) * 100), irr: Math.round(f * 100), low: !!(window.FarmOne && FarmOne.isLow && FarmOne.isLow(pName)) };
+        }
+        function paddockSoilLine(pName) {
+            const s = GR.ready ? paddockSoil(pName) : null, g = GR.ready ? paddockGrowthOn(pName, new Date()) : null;
+            return !s || g == null ? '' : `<div style="font-size:10px; color:#16a085;">growth today <b>${Math.round(g)}</b> &middot; soil water <b>${s.pct}%</b> (${s.mm} mm) &middot; ${s.low ? 'low ground' : s.irr + '% irrigated'}</div>`;
+        }
 
         // The last walk of a paddock with a real cover, on or before a date.
         /* The newest REAL cover of a paddock on or before a date (Juani, 13 Oct
@@ -3491,10 +3536,12 @@
                 if (lastBreak) { startCover = GR_RESIDUAL; startDate = new Date(grDayOf(new Date(lastBreak.createdAt)).getTime() + GR_DAY); }
             }
             const to = grDayOf(at).getTime();
+            // the paddock's own growth, from its irrigated share (not the farm average)
             let growth = 0, days = 0, missing = 0;
+            const share = grIrrFrac(pName);
             for (let t = startDate.getTime() + GR_DAY; t <= to; t += GR_DAY) {
-                const g = GR.daily.get(grIso(new Date(t)));
-                if (g != null) { growth += g; days++; } else missing++;
+                const g = grMix(share, grIso(new Date(t)));
+                if (g != null) { growth += g * GR.corr.factor; days++; } else missing++;
             }
             return { cover: Math.round(startCover + growth), startCover, startDate, fromBreak: !!lastBreak, breakCount,
                      breakDate: lastBreak ? grDayOf(new Date(lastBreak.createdAt)) : null, walkSource: walk.source,
@@ -3541,7 +3588,7 @@
                 return {
                     name: p.name, area: p.area || 0, isOut: p.isOut, reason: p.reason, neverWalked: !est,
                     latest: { cover: est ? est.cover : 0, ts: todayTs,
-                              formattedDate: est ? `est. today: ${from} + ${est.growth} growth` : '' },
+                              formattedDate: est ? `est. today: ${from} + ${est.growth} growth${(s => s ? ` · soil water ${s.pct}%` : '')(paddockSoil(p.name))}` : '' },
                     previous: prevReal ? { cover: prevReal.cover, formattedDate: prevReal.label }
                         : est ? { cover: est.fromBreak ? est.startCover : est.walkCover,
                                       formattedDate: est.fromBreak ? `after break ${fmtNZ(est.breakDate)}` : `${grWalkWord({ source: est.walkSource })} ${fmtNZ(est.walkDate)}` } : null,
@@ -3663,8 +3710,8 @@
                 const list = Object.keys(byDay).sort().map(x => byDay[x]);
                 const brs = (savedBreaks || []).filter(br => !br.isDeleted && !br.isCropBreak && br.paddock && normName(br.paddock) === k && br.createdAt)
                     .map(br => grDayOf(new Date(br.createdAt)).getTime()).sort((x, y) => x - y);
-                const raw = GR.dailyRaw || GR.daily;
-                const estOver = (fromT, toT) => { let e = 0, hv = 0; for (let t = fromT + GR_DAY; t <= toT; t += GR_DAY) { const g = raw.get(grIso(new Date(t))); if (g != null) { e += g; hv++; } } return { e, hv }; };
+                const share = grIrrFrac(k);   // each paddock against its own growth
+                const estOver = (fromT, toT) => { let e = 0, hv = 0; for (let t = fromT + GR_DAY; t <= toT; t += GR_DAY) { const g = grMix(share, grIso(new Date(t))); if (g != null) { e += g; hv++; } } return { e, hv }; };
                 // From a grazing to the next real cover.
                 list.forEach((b, i) => {
                     if (b.d.getTime() < since) return;
@@ -3691,7 +3738,7 @@
                         new Date(br.createdAt).getTime() >= a.d.getTime() && new Date(br.createdAt).getTime() < b.d.getTime() + GR_DAY);
                     if (grazed) continue;
                     let est = 0, have = 0;
-                    for (let t = a.d.getTime() + GR_DAY; t <= b.d.getTime(); t += GR_DAY) { const g = raw.get(grIso(new Date(t))); if (g != null) { est += g; have++; } }
+                    for (let t = a.d.getTime() + GR_DAY; t <= b.d.getTime(); t += GR_DAY) { const g = grMix(share, grIso(new Date(t))); if (g != null) { est += g; have++; } }
                     if (have < days * 0.8) continue;
                     out.push({ paddock: b.name || a.name, from: a.d, to: b.d, days, source: b.source, kind: 'walk',
                                startCover: a.cover, actual: (b.cover - a.cover) / days, estimated: est / have });
@@ -3736,7 +3783,7 @@
 
             // Headline: the last measurement, which sets the correction in use.
             const headline = GR.corr.applied
-                ? `<b>Last walk (${fmtNZ(GR.corr.date)}, ${GR.corr.n} paddocks, sections 1 + 2):</b> the grass grew <b>${Math.round(GR.corr.actual)}</b> kg/day (measured). The app estimated <b>${Math.round(GR.corr.model)}</b> kg/day. The estimate is ${verdict(GR.corr.actual, GR.corr.model)}.`
+                ? `<b>Last walk (${fmtNZ(GR.corr.date)}, ${GR.corr.n} paddocks, ${GR.corr.ungrazed ? 'section 1 only' : 'sections 1 + 2'}):</b> the grass grew <b>${Math.round(GR.corr.actual)}</b> kg/day (measured). The app estimated <b>${Math.round(GR.corr.model)}</b> kg/day. The estimate is ${verdict(GR.corr.actual, GR.corr.model)}.`
                 : `No walk with ${GR_CORR_MIN_N} or more measured paddocks yet.`;
 
             const section = (title, note, groups, label) => !groups.length ? '' : `
@@ -4083,7 +4130,13 @@
         /* ---- the GROWTH page (gr.html), inside the app ---- */
         async function openGrowthPage() {
             // read the saved irrigation map again: it may have been saved since the app opened
-            if (window.FarmOne && FarmOne.loadIrrigation) { try { await FarmOne.loadIrrigation(); } catch (e) {} }
+            if (window.FarmOne && FarmOne.loadIrrigation) {
+                const key = () => JSON.stringify([FarmOne.irrigation || null, FarmOne.lowGround || []]);
+                const was = key();
+                try { await FarmOne.loadIrrigation(); } catch (e) {}
+                // a changed map changes every paddock's growth in the app too
+                if (GR.ready && key() !== was) grBuild();
+            }
             closeGrowthPage();
             const t = growthOn(new Date());
             const wrap = document.createElement('div');
@@ -10833,6 +10886,7 @@ Cancel = pick another date.`);
             try { localStorage.setItem('out_paddocks', JSON.stringify(rows)); } catch (e) {}
 
             applyOutTabToWalk();
+            if (GR.runs) grApplyCorrection();   // the farm average leaves these paddocks out
         }
 
         /* The out tab decides which paddocks are out in the farmwalk too.
@@ -11642,6 +11696,7 @@ Cancel = pick another date.`);
                 }).addTo(map);
                 if (fitBounds && geoLayer.getBounds().isValid()) map.fitBounds(geoLayer.getBounds());
                 setTimeout(fillMissingBreakPaddocks, 0);
+                if (GR.runs) grApplyCorrection();   // the farm average needs the areas
                 // Farm One 2.0: a farm with no paddocks yet (new farm) gets a note.
                 const noPd = document.getElementById('fo-no-paddocks');
                 if (!(data.features || []).length) {
@@ -12723,7 +12778,11 @@ Cancel = pick another date.`);
                 planStats = weightedFarmStats(estData, latestWalkInfo(estData));
                 const last7 = [];
                 for (let k = 0; k < 7; k++) { const g = growthOn(new Date(Date.now() - k * GR_DAY)); if (g != null) last7.push(g); }
-                const g7 = last7.length ? last7.reduce((a, b) => a + b, 0) / last7.length : 0;
+                let g7 = last7.length ? last7.reduce((a, b) => a + b, 0) / last7.length : 0;
+                // the paddocks in this plan, each with its own growth, by area
+                let gA = 0, gW = 0;
+                estData.forEach(p => { const g = p.isOut ? null : paddockGrowth7(p.name); if (g != null && p.area > 0) { gW += g * p.area; gA += p.area; } });
+                if (gA > 0) g7 = gW / gA;
                 planStats = Object.assign({}, planStats, { wGrowth: g7 * planStats.areaC, areaG: planStats.areaC });
             } else {
                 planStats = pUnit ? weightedFarmStats(planScopedPaddocks(data), walk) : whole;
@@ -13006,7 +13065,7 @@ Cancel = pick another date.`);
                 const coverTs = p && p.latest ? (p.latest.dateObj || (p.latest.ts ? new Date(p.latest.ts) : null)) : null;
                 const coverDate = coverTs && isFinite(coverTs.getTime()) ? fmtNZ(coverTs) : '';
                 /* Off the farmwalk screens (BREAKS and the rest, not SATELLITE):
-                 * the last walk plus the farm average growth since, from measured
+                 * the last walk plus the paddock's own growth since, from measured
                  * weather. The satellite is only used on the SATELLITE screen. */
                 const useGrowth = !fromWalk && currentDashboardMode !== 'satellite';
                 if (useGrowth && currentDashboardMode === 'breaks') {
@@ -13022,7 +13081,7 @@ Cancel = pick another date.`);
                                 ? `<div style="font-size:10px; color:#e67e22;">last break ${fmtNZ(est.breakDate)} &middot; ${est.startCover} on ${fmtNZ(est.startDate)} + <b>est. growth ${est.growth}</b> (${est.days} days)</div>` +
                                   `<div style="font-size:9px; color:#95a5a6;">residual ${est.startCover}: ${grResidualText()}</div>` +
                                   `<div style="font-size:10px; color:#95a5a6;">${grWalkWord({ source: est.walkSource })} ${fmtNZ(est.walkDate)}: ${est.walkCover} &middot; ${est.breakCount} break${est.breakCount === 1 ? '' : 's'} since</div>`
-                                : `<div style="font-size:10px; color:#7f8c8d;">${grWalkWord({ source: est.walkSource })} ${fmtNZ(est.walkDate)}: ${est.walkCover} + <b>est. growth ${est.growth}</b> (${est.days} days)</div>`);
+                                : `<div style="font-size:10px; color:#7f8c8d;">${grWalkWord({ source: est.walkSource })} ${fmtNZ(est.walkDate)}: ${est.walkCover} + <b>est. growth ${est.growth}</b> (${est.days} days)</div>`) + paddockSoilLine(pName);
                     } else if (walk) {
                         lines = `<div style="font-size:11px; color:#27ae60;">${walk.cover} kgDM &middot; ${grWalkWord(walk)} ${fmtNZ(walk.dateObj)}</div>` +
                             `<div style="font-size:10px; color:#95a5a6;">${GR.error ? 'growth not available' : 'growth loading...'}</div>`;
@@ -15652,7 +15711,7 @@ Cancel = pick another date.`);
             if (!est) return `<div style="font-size:11px; color:#95a5a6;">-- no estimate</div>` + area;
             const from = est.fromBreak ? `last break ${fmtNZ(est.breakDate)}` : `${grWalkWord({ source: est.walkSource })} ${fmtNZ(est.walkDate)}`;
             return `<div style="font-size:11px; color:#2980b9;">&asymp; ${est.cover} kgDM <i>estimated</i></div>` +
-                `<div style="font-size:10px; color:${est.fromBreak ? '#e67e22' : '#7f8c8d'};">${from} + <b>est. growth ${est.growth}</b> (${est.days} days)</div>` + area;
+                `<div style="font-size:10px; color:${est.fromBreak ? '#e67e22' : '#7f8c8d'};">${from} + <b>est. growth ${est.growth}</b> (${est.days} days)</div>` + paddockSoilLine(pName) + area;
         }
 
         // The green AREA/DAY box in BREAKS: folded unless opened (this visit only).
